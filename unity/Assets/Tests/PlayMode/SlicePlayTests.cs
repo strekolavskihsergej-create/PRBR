@@ -108,6 +108,9 @@ namespace BlackRussia.Tests
             Debug.Log("[Slice] HUD: деньги='" + hud.moneyText.text + "', FPS='" + fps + "'");
             Assert.That(fps, Does.Match(@"^\d+ FPS$"), "HUD: FPS не обновился, текст = '" + fps + "'");
             Assert.Greater(int.Parse(fps.Split(' ')[0]), 0, "HUD: FPS равен нулю");
+
+            Assert.That(hud.ammoText.text, Does.Contain("Кулаки"), "HUD не показывает оружие");
+            Assert.AreEqual(1f, hud.healthFill.fillAmount, 0.01f, "Полоса здоровья не заполнена");
         }
 
         [UnityTest]
@@ -282,8 +285,19 @@ namespace BlackRussia.Tests
         [UnityTest]
         public IEnumerator _07_Job_PaysMoney()
         {
-            var job = Object.FindAnyObjectByType<JobPoint>();
-            Assert.IsNotNull(job, "В сцене нет точки работы");
+            // Порталы работ разбросаны по кольцу — идём до ближайшего, не завися от порядка в сцене.
+            JobPoint[] jobs = Object.FindObjectsByType<JobPoint>(FindObjectsSortMode.None);
+            Assert.Greater(jobs.Length, 0, "В сцене нет точек работы");
+
+            JobPoint job = jobs[0];
+            float best = float.MaxValue;
+            for (int i = 0; i < jobs.Length; i++)
+            {
+                if (jobs[i].stand == null) continue;
+                float d = Vector3.Distance(player.transform.position, jobs[i].stand.position);
+                if (d < best) { best = d; job = jobs[i]; }
+            }
+
             Assert.IsNotNull(job.stand, "У точки работы нет стойки");
 
             int before = hud.money;
@@ -470,6 +484,105 @@ namespace BlackRussia.Tests
 
             Assert.AreEqual(4321, hud.money, "Сервер не вернул сохранённые деньги");
             Debug.Log("[Slice] Облако: " + cloud.LastStatus + ", деньги " + hud.money);
+        }
+
+        [UnityTest]
+        public IEnumerator _14_Pistol_ShootsGangMember()
+        {
+            var weapons = player.GetComponent<WeaponSystem>();
+            Assert.IsNotNull(weapons, "У игрока нет оружия");
+
+            weapons.Select(1);
+            yield return null;
+
+            Assert.AreEqual("Пистолет", weapons.CurrentWeapon.name, "Не переключилось на пистолет");
+            Assert.That(hud.ammoText.text, Does.Contain("Пистолет"), "HUD не показал пистолет");
+
+            GangMember member = Object.FindObjectsByType<GangMember>(FindObjectsSortMode.None)[0];
+            Assert.IsNotNull(member, "Нет бандитов");
+
+            member.transform.position = player.transform.position + player.transform.forward * 3f + Vector3.up * 0.1f;
+            Physics.SyncTransforms();
+
+            CombatTarget target = member.GetComponent<CombatTarget>();
+            int before = target.Health;
+            int magBefore = weapons.AmmoInMag;
+
+            bool fired = weapons.TryFire();
+            yield return null;
+
+            Assert.IsTrue(fired, "Пистолет не выстрелил");
+            Assert.Less(target.Health, before, "Пуля не попала в бандита (" + target.Health + ")");
+            Assert.AreEqual(magBefore - 1, weapons.AmmoInMag, "Патрон не потратился");
+            Debug.Log("[Slice] Пистолет: урон " + (before - target.Health) + ", в магазине " + weapons.AmmoInMag);
+        }
+
+        [UnityTest]
+        public IEnumerator _15_Melee_PunchesGangMember()
+        {
+            var weapons = player.GetComponent<WeaponSystem>();
+            weapons.Select(0);
+            yield return null;
+
+            Assert.IsTrue(weapons.CurrentWeapon.melee, "Первый слот — не кулаки");
+
+            GangMember member = Object.FindObjectsByType<GangMember>(FindObjectsSortMode.None)[0];
+            member.transform.position = player.transform.position + player.transform.forward * 1.2f + Vector3.up * 0.05f;
+            Physics.SyncTransforms();
+
+            CombatTarget target = member.GetComponent<CombatTarget>();
+            int before = target.Health;
+
+            bool hit = weapons.TryFire();
+            yield return null;
+
+            Assert.IsTrue(hit, "Удар не сработал");
+            Assert.Less(target.Health, before, "Кулак не достал бандита (" + target.Health + ")");
+            Debug.Log("[Slice] Кулаки: урон " + (before - target.Health));
+        }
+
+        [UnityTest]
+        public IEnumerator _16_Reload_FillsMagazine()
+        {
+            var weapons = player.GetComponent<WeaponSystem>();
+            weapons.Select(1);
+            yield return new WaitForSeconds(0.3f);
+
+            weapons.TryFire();
+            yield return new WaitForSeconds(0.3f);
+
+            int afterShot = weapons.AmmoInMag;
+            Assert.Less(afterShot, weapons.CurrentWeapon.magSize, "Магазин не уменьшился после выстрела");
+
+            weapons.Reload();
+            yield return new WaitForSeconds(1.4f);
+
+            Assert.AreEqual(weapons.CurrentWeapon.magSize, weapons.AmmoInMag, "Перезарядка не восстановила магазин");
+            Debug.Log("[Slice] Перезарядка: " + afterShot + " -> " + weapons.AmmoInMag);
+        }
+
+        [UnityTest]
+        public IEnumerator _17_Gangs_ClearingZoneCapturesIt()
+        {
+            var zones = Object.FindObjectsByType<GangZone>(FindObjectsSortMode.None);
+            Assert.GreaterOrEqual(zones.Length, 3, "В городе меньше трёх районов");
+
+            GangZone zone = zones[0];
+            var members = Object.FindObjectsByType<GangMember>(FindObjectsSortMode.None);
+
+            int killed = 0;
+            for (int i = 0; i < members.Length; i++)
+            {
+                if (members[i].zone != zone) continue;
+                members[i].GetComponent<CombatTarget>().ApplyDamage(999, members[i].transform.position, Vector3.forward);
+                killed++;
+            }
+
+            yield return null;
+
+            Assert.GreaterOrEqual(killed, 3, "В районе было меньше трёх бойцов");
+            Assert.IsTrue(zone.captured, "Район не перешёл к игроку после зачистки");
+            Debug.Log("[Slice] Банды: район «" + zone.zoneName + "» забран, бойцов " + killed);
         }
 
         // ------------------------------------------------------------ помощники

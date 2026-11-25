@@ -4,15 +4,25 @@ using UnityEngine.UI;
 
 namespace BlackRussia
 {
-    /// <summary>HUD: деньги, FPS, скорость, всплывающие сообщения и кнопка действия.</summary>
+    /// <summary>HUD: деньги, FPS, скорость, здоровье, патроны, район, сообщения и кнопка действия.</summary>
     public class Hud : MonoBehaviour
     {
         public Text moneyText;
         public Text fpsText;
         public Text speedText;
         public Text toastText;
+        public Text ammoText;
+        public Text zoneText;
         public GameObject actionButton;
         public Text actionLabel;
+
+        public Image healthFill;
+        public GameObject crosshair;
+        public GameObject combatRoot;
+        public GameObject gasButton;
+        public GameObject brakeButton;
+        public Text[] weaponLabels;
+        public CarSeat seat;
 
         public CarController car;
         public int money = 15000;
@@ -52,7 +62,17 @@ namespace BlackRussia
                 if (driving) speedText.text = Mathf.RoundToInt(car.SpeedKmh) + " км/ч" + (car.Reversing ? "  ·  R" : "");
             }
 
+            UpdatePedals();
             UpdateToast();
+        }
+
+        void UpdatePedals()
+        {
+            if (seat == null) return;
+
+            bool driving = seat.Occupied;
+            if (gasButton != null && gasButton.activeSelf == driving) gasButton.SetActive(!driving);
+            if (brakeButton != null && brakeButton.activeSelf == driving) brakeButton.SetActive(!driving);
         }
 
         void UpdateToast()
@@ -86,7 +106,30 @@ namespace BlackRussia
         public void AddMoney(int delta)
         {
             money = Mathf.Max(0, money + delta);
-            Toast((delta >= 0 ? "+" : "") + FormatMoney(Mathf.Abs(delta)));
+            Toast((delta >= 0 ? "+" : "-") + FormatMoney(Mathf.Abs(delta)));
+        }
+
+        public void SetHealth(int health, int max)
+        {
+            if (healthFill == null) return;
+            healthFill.fillAmount = Mathf.Clamp01(max > 0 ? (float)health / max : 0f);
+
+            Color c = healthFill.color;
+            c.g = Mathf.Lerp(0.25f, 0.75f, healthFill.fillAmount);
+            c.r = Mathf.Lerp(0.85f, 0.30f, healthFill.fillAmount);
+            healthFill.color = c;
+        }
+
+        public void SetAmmo(string weapon, int inMag, int reserve, bool melee)
+        {
+            if (ammoText == null) return;
+            ammoText.text = melee ? weapon : weapon + "   " + inMag + " / " + reserve;
+        }
+
+        public void SetZone(GangZone zone)
+        {
+            if (zoneText == null) return;
+            zoneText.text = zone == null ? "" : (zone.captured ? zone.zoneName + " · ваш район" : zone.zoneName);
         }
 
         /// <summary>Показывает кнопку действия. Владелец фиксируется, чтобы машина и работа не перебивали друг друга.</summary>

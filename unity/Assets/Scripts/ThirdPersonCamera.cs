@@ -12,13 +12,37 @@ namespace BlackRussia
         public float smooth = 7f;
         public LayerMask collisionMask = 1;
 
+        public float aimDistance = 3.2f;
+        public float aimHeight = 1.9f;
+        public float aimFov = 46f;
+        public float normalFov = 55f;
+
         Vector3 currentVelocity;
+        bool aiming;
+        float normalDistance;
+        float normalHeight;
+        Camera camComp;
+
+        void Awake()
+        {
+            normalDistance = distance;
+            normalHeight = height;
+            camComp = GetComponent<Camera>();
+            if (camComp != null) normalFov = camComp.fieldOfView;
+        }
+
+        public void SetAim(bool on)
+        {
+            aiming = on;
+        }
 
         public void Attach(Transform newTarget, float dist, float h)
         {
             target = newTarget;
             distance = dist;
             height = h;
+            normalDistance = dist;
+            normalHeight = h;
             currentVelocity = Vector3.zero;
 
             if (newTarget == null) return;
@@ -43,8 +67,13 @@ namespace BlackRussia
             if (back.sqrMagnitude < 0.001f) back = Vector3.back;
             back.Normalize();
 
+            float useDistance = aiming ? Mathf.Min(distance, aimDistance) : distance;
+            float useHeight = aiming ? aimHeight : height;
+
+            if (camComp != null) camComp.fieldOfView = Mathf.Lerp(camComp.fieldOfView, aiming ? aimFov : normalFov, 8f * Time.deltaTime);
+
             Vector3 pivot = target.position + Vector3.up * lookHeight;
-            Vector3 desired = target.position + back * distance + Vector3.up * height;
+            Vector3 desired = target.position + back * useDistance + Vector3.up * useHeight;
 
             Vector3 dir = desired - pivot;
             float len = dir.magnitude;

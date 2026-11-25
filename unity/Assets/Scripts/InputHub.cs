@@ -12,6 +12,12 @@ namespace BlackRussia
         public HoldButton gasButton;
         public TapButton actionButton;
 
+        // Бой.
+        public HoldButton fireButton;
+        public TapButton aimButton;
+        public TapButton reloadButton;
+        public TapButton[] weaponButtons;
+
         public Vector2 Move { get; private set; }
         public bool Brake { get; private set; }
         public bool Gas { get; private set; }
@@ -40,6 +46,17 @@ namespace BlackRussia
             if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x = 1f;
             if (Input.GetKey(KeyCode.Space)) brake = true;
             if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) gas = true;
+
+            // Бой с клавиатуры — для проверки в редакторе.
+            if (aimButton != null && Input.GetKeyDown(KeyCode.Q)) aimButton.Pressed = true;
+            if (reloadButton != null && Input.GetKeyDown(KeyCode.R)) reloadButton.Pressed = true;
+            if (weaponButtons != null)
+            {
+                for (int i = 0; i < weaponButtons.Length; i++)
+                {
+                    if (weaponButtons[i] != null && Input.GetKeyDown(KeyCode.Alpha1 + i)) weaponButtons[i].Pressed = true;
+                }
+            }
             if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.F)) actionQueued = true;
 
             Move = Vector2.ClampMagnitude(move, 1f);

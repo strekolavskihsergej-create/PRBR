@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using BlackRussia;
 using UnityEditor;
@@ -25,6 +26,21 @@ public static class SliceBuilder
     static Minimap minimap;
 
     static TapButton nightButton;
+    static readonly List<GangZone> gangZones = new List<GangZone>();
+
+    static readonly Vector3[] ZoneSpots =
+    {
+        new Vector3(30f, 0.02f, 30f),
+        new Vector3(-30f, 0.02f, -30f),
+        new Vector3(30f, 0.02f, -30f)
+    };
+    static readonly string[] ZoneNames = { "Северные", "Заводские", "Красные" };
+    static readonly Color[] ZoneColors =
+    {
+        new Color(0.30f, 0.45f, 0.90f),
+        new Color(0.30f, 0.65f, 0.38f),
+        new Color(0.82f, 0.26f, 0.26f)
+    };
 
     static readonly Vector3[] JobSpots =
     {
@@ -90,6 +106,17 @@ public static class SliceBuilder
         hub.gasButton = gasPedal;
         hub.actionButton = action;
 
+        hub.fireButton = canvas.transform.Find("Combat/Fire").GetComponent<HoldButton>();
+        hub.aimButton = canvas.transform.Find("Combat/Aim").GetComponent<TapButton>();
+        hub.reloadButton = canvas.transform.Find("Combat/ReloadBtn").GetComponent<TapButton>();
+        hub.weaponButtons = new[]
+        {
+            canvas.transform.Find("Combat/Slot0").GetComponent<TapButton>(),
+            canvas.transform.Find("Combat/Slot1").GetComponent<TapButton>(),
+            canvas.transform.Find("Combat/Slot2").GetComponent<TapButton>(),
+            canvas.transform.Find("Combat/Slot3").GetComponent<TapButton>()
+        };
+
         cam.Attach(player.transform, 5.5f, 2.4f);
 
         // Точки работы.
@@ -100,6 +127,25 @@ public static class SliceBuilder
             job.seat = seat;
             job.player = player;
         }
+
+        // Бой и здоровье.
+        hud.seat = seat;
+
+        var playerCombat = player.GetComponent<PlayerCombat>();
+        playerCombat.target = player.GetComponent<CombatTarget>();
+        playerCombat.player = player;
+        playerCombat.seat = seat;
+        playerCombat.hud = hud;
+        playerCombat.zones = gangZones.ToArray();
+        playerCombat.respawnPoint = PlayerSpawn + new Vector3(0f, 0.3f, 0f);
+
+        var weapons = player.GetComponent<WeaponSystem>();
+        weapons.cameraRig = cam;
+        weapons.player = player;
+        weapons.seat = seat;
+        weapons.hud = hud;
+
+        foreach (var zone in gangZones) zone.hud = hud;
 
         // Радар.
         minimap.player = player.transform;
@@ -192,6 +238,15 @@ public static class SliceBuilder
         Check(ref fails, "Jobs x4", Object.FindObjectsByType<JobPoint>(FindObjectsSortMode.None).Length >= 4);
         Check(ref fails, "Headlights", car != null && car.GetComponentsInChildren<Light>(true).Length >= 2);
         Check(ref fails, "InputHub.gasButton", hub != null && hub.gasButton != null);
+        Check(ref fails, "WeaponSystem", player != null && player.GetComponent<WeaponSystem>() != null);
+        Check(ref fails, "PlayerCombat", Object.FindAnyObjectByType<PlayerCombat>() != null);
+        Check(ref fails, "GangZones x3", Object.FindObjectsByType<GangZone>(FindObjectsSortMode.None).Length >= 3);
+        Check(ref fails, "GangMembers x9", Object.FindObjectsByType<GangMember>(FindObjectsSortMode.None).Length >= 9);
+        Check(ref fails, "HUD.healthFill", hud != null && hud.healthFill != null);
+        Check(ref fails, "HUD.ammoText", hud != null && hud.ammoText != null);
+        Check(ref fails, "HUD.combatRoot", hud != null && hud.combatRoot != null);
+        Check(ref fails, "InputHub.fireButton", hub != null && hub.fireButton != null);
+        Check(ref fails, "InputHub.weaponButtons x4", hub != null && hub.weaponButtons != null && hub.weaponButtons.Length == 4);
         Check(ref fails, "HUD.toastText", hud != null && hud.toastText != null);
 
         Debug.Log("[BlackRussia] Проверка сцены: " + (fails == 0 ? "OK, всё связано" : ("ошибок " + fails)));
@@ -541,6 +596,7 @@ public static class SliceBuilder
         BuildLamps();
         BuildJobs();
         BuildTraffic();
+        BuildGangs();
 
         // Невидимые стены за домами — на случай щелей между зданиями.
         Box("WallS", new Vector3(0f, 6f, -96f), new Vector3(220f, 12f, 1f), matAsphalt, false, true);
@@ -709,6 +765,89 @@ public static class SliceBuilder
         }
     }
 
+    static void BuildGangs()
+    {
+        var gangRoot = new GameObject("Gangs");
+        Material skin = Mat("Skin", new Color(0.78f, 0.62f, 0.50f), 0.2f);
+
+        for (int z = 0; z < ZoneSpots.Length; z++)
+        {
+            var zoneGo = new GameObject("Zone" + z);
+            zoneGo.transform.SetParent(gangRoot.transform, false);
+            zoneGo.transform.position = ZoneSpots[z];
+
+            var pad = BoxLocal(zoneGo.transform, "Turf", new Vector3(0f, 0.02f, 0f), new Vector3(14f, 0.02f, 14f), Mat("Turf" + z, ZoneColors[z] * 0.5f, 0.1f));
+            Object.DestroyImmediate(pad.GetComponent<Collider>());
+
+            var zone = zoneGo.AddComponent<GangZone>();
+            zone.zoneName = ZoneNames[z];
+            zone.gang = z;
+            zone.radius = 7.5f;
+            zone.marker = pad.GetComponent<MeshRenderer>();
+            gangZones.Add(zone);
+
+            for (int m = 0; m < 3; m++)
+            {
+                float angle = (m * 120f + z * 40f) * Mathf.Deg2Rad;
+                Vector3 pos = ZoneSpots[z] + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * 4f;
+
+                GangMember member = BuildGangMember(gangRoot.transform, pos, z, m == 2, skin);
+                member.zone = zone;
+            }
+        }
+    }
+
+    static GangMember BuildGangMember(Transform parent, Vector3 pos, int gang, bool armed, Material skin)
+    {
+        var root = new GameObject("Gang" + gang);
+        root.transform.SetParent(parent, false);
+        root.transform.position = new Vector3(pos.x, 0.05f, pos.z);
+
+        var cc = root.AddComponent<CharacterController>();
+        cc.height = 1.8f;
+        cc.radius = 0.35f;
+        cc.center = new Vector3(0f, 0.9f, 0f);
+        cc.stepOffset = 0.35f;
+
+        Material clothing = Mat("Gang" + gang + "Body", ZoneColors[gang], 0.2f);
+
+        var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        body.name = "Body";
+        body.transform.SetParent(root.transform, false);
+        body.transform.localPosition = new Vector3(0f, 0.9f, 0f);
+        body.transform.localScale = new Vector3(0.9f, 0.9f, 0.9f);
+        body.GetComponent<MeshRenderer>().sharedMaterial = clothing;
+        Object.DestroyImmediate(body.GetComponent<Collider>());
+
+        var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        head.name = "Head";
+        head.transform.SetParent(root.transform, false);
+        head.transform.localPosition = new Vector3(0f, 1.72f, 0f);
+        head.transform.localScale = new Vector3(0.32f, 0.32f, 0.32f);
+        head.GetComponent<MeshRenderer>().sharedMaterial = skin;
+        Object.DestroyImmediate(head.GetComponent<Collider>());
+
+        if (armed)
+        {
+            var gun = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            gun.name = "Gun";
+            gun.transform.SetParent(root.transform, false);
+            gun.transform.localPosition = new Vector3(0.3f, 1.15f, 0.42f);
+            gun.transform.localScale = new Vector3(0.1f, 0.12f, 0.42f);
+            gun.GetComponent<MeshRenderer>().sharedMaterial = matMetal;
+            Object.DestroyImmediate(gun.GetComponent<Collider>());
+        }
+
+        var target = root.AddComponent<CombatTarget>();
+        target.maxHealth = armed ? 90 : 70;
+
+        var member = root.AddComponent<GangMember>();
+        member.gang = gang;
+        member.armed = armed;
+        member.health = target;
+        return member;
+    }
+
     static GameObject BoxLocal(Transform parent, string name, Vector3 localPos, Vector3 localScale, Material mat)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -837,6 +976,16 @@ public static class SliceBuilder
 
         BoxChild(root.transform, "Visor", new Vector3(0f, 1.45f, 0.3f), new Vector3(0.32f, 0.18f, 0.2f), matGlass);
 
+        var combat = root.AddComponent<CombatTarget>();
+        combat.maxHealth = 100;
+        root.AddComponent<PlayerCombat>();
+
+        var weapons = root.AddComponent<WeaponSystem>();
+        var muzzleGo = new GameObject("Muzzle");
+        muzzleGo.transform.SetParent(root.transform, false);
+        muzzleGo.transform.localPosition = new Vector3(0.28f, 1.25f, 0.55f);
+        weapons.muzzle = muzzleGo.transform;
+
         PlayerCharacter pc = root.AddComponent<PlayerCharacter>();
         var steps = root.AddComponent<Footsteps>();
         steps.player = pc;
@@ -889,6 +1038,27 @@ public static class SliceBuilder
         Text money = Label(moneyPanel, "15000 ₽", 38, TextAnchor.MiddleCenter, new Color(0.95f, 0.92f, 0.86f));
         hud.moneyText = money;
 
+        // Здоровье.
+        RectTransform hpRect = Rect("Health", canvas.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -112f), new Vector2(320f, 34f));
+        var hpBg = hpRect.gameObject.AddComponent<Image>();
+        hpBg.color = new Color(0f, 0f, 0f, 0.45f);
+        hpBg.raycastTarget = false;
+
+        RectTransform hpFillRt = Rect("Fill", hpRect, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(4f, 0f), new Vector2(312f, 26f));
+        var hpFill = hpFillRt.gameObject.AddComponent<Image>();
+        hpFill.color = new Color(0.3f, 0.75f, 0.35f);
+        hpFill.type = Image.Type.Filled;
+        hpFill.fillMethod = Image.FillMethod.Horizontal;
+        hpFill.fillOrigin = 0;
+        hpFill.fillAmount = 1f;
+        hpFill.raycastTarget = false;
+        hud.healthFill = hpFill;
+
+        // Район.
+        RectTransform zoneRect = Rect("Zone", canvas.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -152f), new Vector2(440f, 36f));
+        Text zoneLabel = Label(zoneRect, "", 26, TextAnchor.MiddleLeft, new Color(0.86f, 0.9f, 0.96f, 0.9f));
+        hud.zoneText = zoneLabel;
+
         // FPS
         RectTransform fpsRect = Rect("Fps", canvas.transform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -24f), new Vector2(200f, 56f));
         Text fps = Label(fpsRect, "— FPS", 30, TextAnchor.MiddleRight, new Color(0.85f, 0.95f, 0.85f));
@@ -936,6 +1106,58 @@ public static class SliceBuilder
         hud.actionLabel = actLabel;
         actRect.gameObject.SetActive(false);
 
+        // Боевой блок: виден только пешком.
+        var combatGo = new GameObject("Combat", typeof(RectTransform));
+        combatGo.transform.SetParent(canvas.transform, false);
+        var combatRt = combatGo.GetComponent<RectTransform>();
+        combatRt.anchorMin = Vector2.zero;
+        combatRt.anchorMax = Vector2.one;
+        combatRt.offsetMin = Vector2.zero;
+        combatRt.offsetMax = Vector2.zero;
+        hud.combatRoot = combatGo;
+
+        RectTransform fireRect = Rect("Fire", combatGo.transform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-250f, 270f), new Vector2(220f, 220f));
+        var fireImg = fireRect.gameObject.AddComponent<Image>();
+        fireImg.sprite = circle;
+        fireImg.color = new Color(0.72f, 0.18f, 0.16f, 0.88f);
+        fireRect.gameObject.AddComponent<HoldButton>();
+        Label(fireRect, "ОГОНЬ", 30, TextAnchor.MiddleCenter, new Color(1f, 0.95f, 0.92f));
+
+        RectTransform aimRect = Rect("Aim", combatGo.transform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-500f, 340f), new Vector2(170f, 170f));
+        var aimImg = aimRect.gameObject.AddComponent<Image>();
+        aimImg.sprite = circle;
+        aimImg.color = new Color(0.22f, 0.34f, 0.48f, 0.85f);
+        aimRect.gameObject.AddComponent<TapButton>();
+        Label(aimRect, "ПРИЦЕЛ", 24, TextAnchor.MiddleCenter, new Color(0.92f, 0.96f, 1f));
+
+        RectTransform reloadRect = Rect("ReloadBtn", combatGo.transform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-500f, 160f), new Vector2(170f, 140f));
+        var reloadImg = reloadRect.gameObject.AddComponent<Image>();
+        reloadImg.sprite = circle;
+        reloadImg.color = new Color(0.28f, 0.28f, 0.32f, 0.85f);
+        reloadRect.gameObject.AddComponent<TapButton>();
+        Label(reloadRect, "ПЕРЕЗ.", 24, TextAnchor.MiddleCenter, new Color(0.92f, 0.94f, 0.98f));
+
+        hud.weaponLabels = new Text[4];
+        for (int i = 0; i < 4; i++)
+        {
+            RectTransform slot = Rect("Slot" + i, combatGo.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-195f + i * 130f, 70f), new Vector2(110f, 76f));
+            var slotImg = slot.gameObject.AddComponent<Image>();
+            slotImg.color = new Color(0f, 0f, 0f, 0.5f);
+            slot.gameObject.AddComponent<TapButton>();
+            hud.weaponLabels[i] = Label(slot, (i + 1).ToString(), 34, TextAnchor.MiddleCenter, new Color(0.85f, 0.85f, 0.9f, 0.75f));
+        }
+
+        RectTransform ammoRect = Rect("Ammo", combatGo.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 120f), new Vector2(420f, 56f));
+        Text ammoText = Label(ammoRect, "", 32, TextAnchor.MiddleRight, new Color(0.96f, 0.95f, 0.9f));
+        hud.ammoText = ammoText;
+
+        RectTransform crossRect = Rect("Crosshair", combatGo.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(10f, 10f));
+        var crossImg = crossRect.gameObject.AddComponent<Image>();
+        crossImg.sprite = circle;
+        crossImg.color = new Color(1f, 1f, 1f, 0.85f);
+        crossImg.raycastTarget = false;
+        hud.crosshair = crossRect.gameObject;
+
         // Подсказка по управлению
         RectTransform hintRect = Rect("Hint", canvas.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(1200f, 46f));
         Label(hintRect, "Джойстик — газ и поворот   ·   ТОРМОЗ — стоп и задний ход", 26, TextAnchor.MiddleCenter, new Color(0.9f, 0.93f, 0.97f, 0.75f));
@@ -943,6 +1165,7 @@ public static class SliceBuilder
         // Всплывающие сообщения (зарплата).
         RectTransform toastRect = Rect("Toast", canvas.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -110f), new Vector2(460f, 52f));
         Text toast = Label(toastRect, "", 32, TextAnchor.MiddleLeft, new Color(0.72f, 0.96f, 0.62f));
+        toastRect.anchoredPosition = new Vector2(24f, -196f);
         toast.enabled = false;
         hud.toastText = toast;
 
@@ -953,6 +1176,9 @@ public static class SliceBuilder
         gasImg.color = new Color(0.18f, 0.52f, 0.30f, 0.82f);
         gasRect.gameObject.AddComponent<HoldButton>();
         Label(gasRect, "ГАЗ", 28, TextAnchor.MiddleCenter, new Color(1f, 0.97f, 0.94f));
+
+        hud.gasButton = gasRect.gameObject;
+        hud.brakeButton = brakeRect.gameObject;
 
         // Переключатель день/ночь.
         RectTransform nightRect = Rect("Night", canvas.transform, new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(-130f, -116f), new Vector2(180f, 72f));
