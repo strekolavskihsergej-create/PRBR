@@ -64,3 +64,4 @@ unity/Builds/
 /preview.log
 unity/.utmp/
 unity/Assets/Resources/PerformanceTestRun*
+/server-test.log

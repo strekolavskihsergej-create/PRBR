@@ -161,6 +161,65 @@ io.on('connection', (socket) => {
   });
 });
 
+// Профиль для Unity-клиента: деньги и позиция без сокета.
+// С Mongo данные постоянные; без Mongo профиль живёт в памяти процесса.
+const memoryProfiles = new Map();
+
+function readPosition(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { x, y, z } = value;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+  return { x, y, z };
+}
+
+app.get('/api/profile/:name', async (req, res) => {
+  const name = String(req.params.name || '').trim();
+  if (!USERNAME_RE.test(name)) return res.status(400).json({ error: 'invalid_username' });
+
+  try {
+    if (dbConnected) {
+      const player = await Player.findOne({ username: name });
+      if (!player) return res.status(404).json({ error: 'not_found', storage: 'db' });
+      return res.json({ username: name, money: player.money, position: player.position, storage: 'db' });
+    }
+
+    const stored = memoryProfiles.get(name);
+    if (!stored) return res.status(404).json({ error: 'not_found', storage: 'memory' });
+    return res.json({ username: name, money: stored.money, position: stored.position, storage: 'memory' });
+  } catch (err) {
+    console.error('Ошибка GET /api/profile:', err);
+    return res.status(500).json({ error: 'server_error' });
+  }
+});
+
+app.post('/api/profile/:name', async (req, res) => {
+  const name = String(req.params.name || '').trim();
+  if (!USERNAME_RE.test(name)) return res.status(400).json({ error: 'invalid_username' });
+
+  const money = Number(req.body && req.body.money);
+  if (!Number.isFinite(money) || money < 0 || money > 1e9) return res.status(400).json({ error: 'invalid_money' });
+
+  const position = readPosition(req.body && req.body.position);
+  if (!position) return res.status(400).json({ error: 'invalid_position' });
+
+  try {
+    if (dbConnected) {
+      const player = await Player.findOneAndUpdate(
+        { username: name },
+        { $set: { money, position } },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+      return res.json({ username: name, money: player.money, position: player.position, storage: 'db' });
+    }
+
+    memoryProfiles.set(name, { money, position });
+    return res.json({ username: name, money, position, storage: 'memory' });
+  } catch (err) {
+    console.error('Ошибка POST /api/profile:', err);
+    return res.status(500).json({ error: 'server_error' });
+  }
+});
+
 server.listen(PORT, () => {
   console.log(`Сервер запущен на порту ${PORT}`);
 });

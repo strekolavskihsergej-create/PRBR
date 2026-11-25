@@ -10,6 +10,7 @@ namespace BlackRussia
         public PlayerCharacter player;
         public Transform stand;
         public float radius = 3.2f;
+        public string title = "Работа";
         public int pay = 2000;
         public float cooldown = 3f;
 
@@ -24,13 +25,14 @@ namespace BlackRussia
             bool near = onFoot && Vector3.Distance(player.transform.position, point) <= radius;
             bool ready = Time.time >= readyAt;
 
-            hud.SetInteract(this, near, ready ? "Работать" : "Перерыв");
+            hud.SetInteract(this, near, ready ? title : "Перерыв");
             if (!near || !ready || hud.interactOwner != this) return;
 
             if (!InputHub.I.ConsumeAction()) return;
 
             readyAt = Time.time + cooldown;
             hud.AddMoney(pay);
+            hud.Toast(title + " · +" + Hud.FormatMoney(pay));
         }
     }
 }

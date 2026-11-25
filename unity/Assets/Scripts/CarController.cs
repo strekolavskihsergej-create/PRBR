@@ -21,6 +21,9 @@ namespace BlackRussia
         public float maxStepHeight = 0.28f;
         public float reverseHoldTime = 0.15f;
 
+        /// <summary>Событие подъёма на ступеньку — для тряски камеры.</summary>
+        public static event System.Action<float> StepUpEvent;
+
         public bool hasDriver;
         public Transform cameraTarget;
         public Transform[] wheelPivots;
@@ -90,7 +93,7 @@ namespace BlackRussia
             if (hasDriver && InputHub.I != null)
             {
                 Vector2 mv = InputHub.I.Move;
-                gas = Mathf.Clamp01(mv.y);
+                gas = Mathf.Max(Mathf.Clamp01(mv.y), InputHub.I.Gas ? 1f : 0f);
                 braking = InputHub.I.Brake || mv.y < -0.2f;
                 steer = mv.x;
             }
@@ -173,6 +176,7 @@ namespace BlackRussia
             if (rise < 0.03f || rise > maxStepHeight) return; // стена или слишком высоко — не лезем
 
             rb.position = new Vector3(rb.position.x, rb.position.y + rise + 0.01f, rb.position.z);
+            if (StepUpEvent != null) StepUpEvent(rise);
 
             Vector3 v = rb.linearVelocity;
             if (v.y < 0f) rb.linearVelocity = new Vector3(v.x, 0f, v.z);

@@ -15,12 +15,14 @@ namespace BlackRussia
         float pitch;
         float volume;
 
+        public AudioSource Source { get { return source; } }
+
         void Awake()
         {
             if (car == null) car = GetComponent<CarController>();
 
-            source = GetComponent<AudioSource>();
-            if (source == null) source = gameObject.AddComponent<AudioSource>();
+            // Свой источник звука: на машине есть ещё визг тормозов.
+            source = gameObject.AddComponent<AudioSource>();
 
             source.clip = BuildClip();
             source.loop = true;

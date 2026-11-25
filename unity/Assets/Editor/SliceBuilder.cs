@@ -22,8 +22,28 @@ public static class SliceBuilder
     static readonly System.Random rnd = new System.Random(20261125);
     static Font font;
     static Sprite circle;
-    static RectTransform indicatorRoot, indicatorArrow;
-    static Text indicatorLabel;
+    static Minimap minimap;
+
+    static TapButton nightButton;
+
+    static readonly Vector3[] JobSpots =
+    {
+        new Vector3(-36f, 0.15f, -62.2f),
+        new Vector3(62.2f, 0.15f, -36f),
+        new Vector3(36f, 0.15f, 62.2f),
+        new Vector3(-62.2f, 0.15f, 36f)
+    };
+    static readonly float[] JobYaw = { 180f, 90f, 0f, 270f };
+    static readonly string[] JobTitles = { "Курьер", "Мойка", "Такси", "Магазин" };
+    static readonly int[] JobPays = { 1500, 2200, 3000, 1200 };
+
+    static readonly Vector3[] RingRoute =
+    {
+        new Vector3(-52f, 0.62f, -57f), new Vector3(0f, 0.62f, -57f), new Vector3(52f, 0.62f, -57f),
+        new Vector3(57f, 0.62f, -52f), new Vector3(57f, 0.62f, 0f), new Vector3(57f, 0.62f, 52f),
+        new Vector3(52f, 0.62f, 57f), new Vector3(0f, 0.62f, 57f), new Vector3(-52f, 0.62f, 57f),
+        new Vector3(-57f, 0.62f, 52f), new Vector3(-57f, 0.62f, 0f), new Vector3(-57f, 0.62f, -52f)
+    };
 
     static Material matAsphalt, matRoad, matSidewalk, matCurb, matLine, matCar, matGlass,
                     matWheel, matPlayer, matMetal, matLamp, matLampLight, matBox;
@@ -63,29 +83,41 @@ public static class SliceBuilder
         var canvas = GameObject.Find("HUD").GetComponent<Canvas>();
         var joy = canvas.transform.Find("Joystick").GetComponent<VirtualJoystick>();
         var brake = canvas.transform.Find("Brake").GetComponent<HoldButton>();
+        var gasPedal = canvas.transform.Find("Gas").GetComponent<HoldButton>();
         var action = canvas.transform.Find("Action").GetComponent<TapButton>();
         hub.joystick = joy;
         hub.brakeButton = brake;
+        hub.gasButton = gasPedal;
         hub.actionButton = action;
 
         cam.Attach(player.transform, 5.5f, 2.4f);
 
-        // Точка работы.
-        var jobGo = GameObject.Find("Job");
-        var job = game.AddComponent<JobPoint>();
-        job.hud = hud;
-        job.seat = seat;
-        job.player = player;
-        job.stand = jobGo != null ? jobGo.transform : null;
+        // Точки работы.
+        var jobs = Object.FindObjectsByType<JobPoint>(FindObjectsSortMode.None);
+        foreach (var job in jobs)
+        {
+            job.hud = hud;
+            job.seat = seat;
+            job.player = player;
+        }
 
-        // Маркер машины на экране.
-        var indicator = game.AddComponent<CarIndicator>();
-        indicator.root = indicatorRoot;
-        indicator.arrow = indicatorArrow;
-        indicator.label = indicatorLabel;
-        indicator.player = player;
-        indicator.car = car;
-        indicator.seat = seat;
+        // Радар.
+        minimap.player = player.transform;
+        minimap.car = car;
+
+        // День и ночь.
+        var dayNight = game.AddComponent<DayNight>();
+        dayNight.sun = RenderSettings.sun;
+        dayNight.worldCamera = cam.GetComponent<Camera>();
+        dayNight.headlights = carRoot.GetComponentsInChildren<Light>(true);
+        dayNight.toggleButton = nightButton;
+
+        // Облачное сохранение (сервер отдаёт /api/profile).
+        var cloud = game.AddComponent<CloudSave>();
+        cloud.hud = hud;
+        cloud.player = player;
+        cloud.car = car;
+        cloud.seat = seat;
 
         // Сохранение прогресса.
         var save = game.AddComponent<SaveProgress>();
@@ -153,7 +185,13 @@ public static class SliceBuilder
         Check(ref fails, "JobPoint", Object.FindAnyObjectByType<JobPoint>() != null);
         Check(ref fails, "JobPoint.stand", (Object.FindAnyObjectByType<JobPoint>() is JobPoint jp) && jp.stand != null);
         Check(ref fails, "SaveProgress", Object.FindAnyObjectByType<SaveProgress>() != null);
-        Check(ref fails, "CarIndicator", Object.FindAnyObjectByType<CarIndicator>() != null);
+        Check(ref fails, "Minimap", Object.FindAnyObjectByType<Minimap>() != null);
+        Check(ref fails, "DayNight", Object.FindAnyObjectByType<DayNight>() != null);
+        Check(ref fails, "CloudSave", Object.FindAnyObjectByType<CloudSave>() != null);
+        Check(ref fails, "Traffic x6", Object.FindObjectsByType<TrafficCar>(FindObjectsSortMode.None).Length >= 6);
+        Check(ref fails, "Jobs x4", Object.FindObjectsByType<JobPoint>(FindObjectsSortMode.None).Length >= 4);
+        Check(ref fails, "Headlights", car != null && car.GetComponentsInChildren<Light>(true).Length >= 2);
+        Check(ref fails, "InputHub.gasButton", hub != null && hub.gasButton != null);
         Check(ref fails, "HUD.toastText", hud != null && hud.toastText != null);
 
         Debug.Log("[BlackRussia] Проверка сцены: " + (fails == 0 ? "OK, всё связано" : ("ошибок " + fails)));
@@ -468,8 +506,9 @@ public static class SliceBuilder
         Box("WalkOutW", new Vector3(-62.5f, 0.075f, 0f), new Vector3(5f, 0.15f, 120f), matSidewalk);
         Box("WalkOutE", new Vector3(62.5f, 0.075f, 0f), new Vector3(5f, 0.15f, 120f), matSidewalk);
 
-        Box("WalkInS", new Vector3(0f, 0.075f, -45.5f), new Vector3(96f, 0.15f, 5f), matSidewalk);
-        Box("WalkInN", new Vector3(0f, 0.075f, 45.5f), new Vector3(96f, 0.15f, 5f), matSidewalk);
+        // Внутренние тротуары короче на углах — получаются скосы для поворота.
+        Box("WalkInS", new Vector3(0f, 0.075f, -45.5f), new Vector3(86f, 0.15f, 5f), matSidewalk);
+        Box("WalkInN", new Vector3(0f, 0.075f, 45.5f), new Vector3(86f, 0.15f, 5f), matSidewalk);
         Box("WalkInW", new Vector3(-45.5f, 0.075f, 0f), new Vector3(5f, 0.15f, 86f), matSidewalk);
         Box("WalkInE", new Vector3(45.5f, 0.075f, 0f), new Vector3(5f, 0.15f, 86f), matSidewalk);
 
@@ -479,8 +518,8 @@ public static class SliceBuilder
         Box("CurbOutW", new Vector3(-60.06f, 0.08f, 0f), new Vector3(0.14f, 0.16f, 96f), matCurb);
         Box("CurbOutE", new Vector3(60.06f, 0.08f, 0f), new Vector3(0.14f, 0.16f, 96f), matCurb);
 
-        Box("CurbInS", new Vector3(0f, 0.08f, -47.94f), new Vector3(96f, 0.16f, 0.14f), matCurb);
-        Box("CurbInN", new Vector3(0f, 0.08f, 47.94f), new Vector3(96f, 0.16f, 0.14f), matCurb);
+        Box("CurbInS", new Vector3(0f, 0.08f, -47.94f), new Vector3(86f, 0.16f, 0.14f), matCurb);
+        Box("CurbInN", new Vector3(0f, 0.08f, 47.94f), new Vector3(86f, 0.16f, 0.14f), matCurb);
         Box("CurbInW", new Vector3(-47.94f, 0.08f, 0f), new Vector3(0.14f, 0.16f, 86f), matCurb);
         Box("CurbInE", new Vector3(47.94f, 0.08f, 0f), new Vector3(0.14f, 0.16f, 86f), matCurb);
 
@@ -493,9 +532,15 @@ public static class SliceBuilder
             Box("Line", new Vector3(54f, 0.03f, t), new Vector3(0.16f, 0.01f, 3.2f), matLine, true, false);
         }
 
+        // Открытые внутренние углы на уровне дороги — скосы на перекрёстках.
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                Box("CornerCut", new Vector3(sx * 45.5f, 0.011f, sz * 45.5f), new Vector3(5f, 0.02f, 5f), matRoad);
+
         BuildBuildings();
         BuildLamps();
         BuildJobs();
+        BuildTraffic();
 
         // Невидимые стены за домами — на случай щелей между зданиями.
         Box("WallS", new Vector3(0f, 6f, -96f), new Vector3(220f, 12f, 1f), matAsphalt, false, true);
@@ -595,12 +640,73 @@ public static class SliceBuilder
 
     static void BuildJobs()
     {
-        var root = new GameObject("Job");
-        root.transform.position = JobSpawn;
+        for (int i = 0; i < JobSpots.Length; i++)
+        {
+            var root = new GameObject("Job" + i);
+            root.transform.position = JobSpots[i];
+            root.transform.rotation = Quaternion.Euler(0f, JobYaw[i], 0f);
 
-        BoxLocal(root.transform, "Kiosk", new Vector3(0f, 1.15f, 0f), new Vector3(2.2f, 2.3f, 2.2f), matBox);
-        Part(root.transform, "Roof", new Vector3(0f, 2.4f, 0f), new Vector3(2.6f, 0.2f, 2.6f), matMetal);
-        Part(root.transform, "Sign", new Vector3(0f, 1.9f, -1.14f), new Vector3(1.9f, 0.5f, 0.08f), matLamp);
+            BoxLocal(root.transform, "Kiosk", new Vector3(0f, 1.15f, 0f), new Vector3(2.2f, 2.3f, 2.2f), matBox);
+            Part(root.transform, "Roof", new Vector3(0f, 2.4f, 0f), new Vector3(2.6f, 0.2f, 2.6f), matMetal);
+            Part(root.transform, "Sign", new Vector3(0f, 1.9f, -1.14f), new Vector3(1.9f, 0.5f, 0.08f), matLamp);
+
+            var job = root.AddComponent<JobPoint>();
+            job.stand = root.transform;
+            job.title = JobTitles[i];
+            job.pay = JobPays[i];
+            job.cooldown = 2f + i;
+        }
+    }
+
+    static void BuildTraffic()
+    {
+        Color[] colors =
+        {
+            new Color(0.17f, 0.22f, 0.33f), new Color(0.82f, 0.82f, 0.80f),
+            new Color(0.12f, 0.12f, 0.13f), new Color(0.55f, 0.35f, 0.15f),
+            new Color(0.20f, 0.35f, 0.25f), new Color(0.45f, 0.16f, 0.20f)
+        };
+
+        var trafficRoot = new GameObject("Traffic");
+
+        for (int i = 0; i < 6; i++)
+        {
+            var root = new GameObject("Traffic" + i);
+            root.transform.SetParent(trafficRoot.transform, false);
+            root.layer = CarLayer;
+            root.transform.position = RingRoute[i * 2 % RingRoute.Length];
+
+            var rb = root.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            rb.useGravity = false;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+
+            var box = root.AddComponent<BoxCollider>();
+            box.size = new Vector3(1.75f, 1.0f, 4.0f);
+            box.center = new Vector3(0f, 0.1f, 0f);
+
+            Material body = Mat("Traffic" + i, colors[i % colors.Length], 0.5f);
+            BoxLocal(root.transform, "Body", new Vector3(0f, 0.05f, 0f), new Vector3(1.7f, 0.55f, 3.7f), body);
+            BoxLocal(root.transform, "Cabin", new Vector3(0f, 0.5f, -0.1f), new Vector3(1.5f, 0.45f, 1.8f), matGlass);
+
+            for (int w = 0; w < 4; w++)
+            {
+                var wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                wheel.name = "Wheel" + w;
+                wheel.layer = CarLayer;
+                wheel.transform.SetParent(root.transform, false);
+                wheel.transform.localPosition = new Vector3(w % 2 == 0 ? -0.85f : 0.85f, -0.26f, w < 2 ? 1.2f : -1.2f);
+                wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                wheel.transform.localScale = new Vector3(0.68f, 0.12f, 0.68f);
+                wheel.GetComponent<MeshRenderer>().sharedMaterial = matWheel;
+                Object.DestroyImmediate(wheel.GetComponent<Collider>());
+            }
+
+            var traffic = root.AddComponent<TrafficCar>();
+            traffic.route = RingRoute;
+            traffic.index = (i * 2 + 2) % RingRoute.Length;
+            traffic.cruiseSpeed = 7f + (i % 3) * 1.5f;
+        }
     }
 
     static GameObject BoxLocal(Transform parent, string name, Vector3 localPos, Vector3 localScale, Material mat)
@@ -634,6 +740,7 @@ public static class SliceBuilder
 
         controller = root.AddComponent<CarController>();
         root.AddComponent<EngineSound>();
+        root.AddComponent<BrakeSqueal>();
 
         // Кузов
         BoxChild(root.transform, "Body", new Vector3(0f, 0.05f, 0f), new Vector3(1.75f, 0.55f, 4f), matCar);
@@ -674,6 +781,24 @@ public static class SliceBuilder
             controller.wheelPivots[i] = pivot.transform;
         }
 
+        // Фары на ночь.
+        for (int i = 0; i < 2; i++)
+        {
+            var lightGo = new GameObject("Headlight" + i);
+            lightGo.transform.SetParent(root.transform, false);
+            lightGo.transform.localPosition = new Vector3(i == 0 ? -0.62f : 0.62f, 0.12f, 2.1f);
+            lightGo.transform.localRotation = Quaternion.Euler(4f, 0f, 0f);
+
+            var lamp = lightGo.AddComponent<Light>();
+            lamp.type = LightType.Spot;
+            lamp.range = 45f;
+            lamp.spotAngle = 65f;
+            lamp.intensity = 3.4f;
+            lamp.color = new Color(1f, 0.96f, 0.85f);
+            lamp.shadows = LightShadows.None;
+            lamp.enabled = false;
+        }
+
         // Точка камеры.
         var camTarget = new GameObject("CameraTarget");
         camTarget.transform.SetParent(root.transform, false);
@@ -712,7 +837,10 @@ public static class SliceBuilder
 
         BoxChild(root.transform, "Visor", new Vector3(0f, 1.45f, 0.3f), new Vector3(0.32f, 0.18f, 0.2f), matGlass);
 
-        return root.AddComponent<PlayerCharacter>();
+        PlayerCharacter pc = root.AddComponent<PlayerCharacter>();
+        var steps = root.AddComponent<Footsteps>();
+        steps.player = pc;
+        return pc;
     }
 
     static ThirdPersonCamera SetupCamera(Transform target)
@@ -818,46 +946,80 @@ public static class SliceBuilder
         toast.enabled = false;
         hud.toastText = toast;
 
-        // Указатель на машину вдали.
-        var indGo = new GameObject("CarIndicator", typeof(RectTransform));
-        indGo.transform.SetParent(canvas.transform, false);
-        var indRt = indGo.GetComponent<RectTransform>();
-        indRt.anchorMin = new Vector2(0.5f, 0.5f);
-        indRt.anchorMax = new Vector2(0.5f, 0.5f);
-        indRt.pivot = new Vector2(0.5f, 0.5f);
-        indRt.anchoredPosition = Vector2.zero;
-        indRt.sizeDelta = new Vector2(120f, 120f);
+        // Газ отдельной кнопкой, чтобы не тянуть джойстик до упора.
+        RectTransform gasRect = Rect("Gas", canvas.transform, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(-470f, 250f), new Vector2(190f, 190f));
+        var gasImg = gasRect.gameObject.AddComponent<Image>();
+        gasImg.sprite = circle;
+        gasImg.color = new Color(0.18f, 0.52f, 0.30f, 0.82f);
+        gasRect.gameObject.AddComponent<HoldButton>();
+        Label(gasRect, "ГАЗ", 28, TextAnchor.MiddleCenter, new Color(1f, 0.97f, 0.94f));
 
-        var arrowGo = new GameObject("Arrow", typeof(RectTransform), typeof(Image));
-        arrowGo.transform.SetParent(indRt, false);
-        var arrowRt = arrowGo.GetComponent<RectTransform>();
-        arrowRt.sizeDelta = new Vector2(96f, 96f);
-        var arrowImg = arrowGo.GetComponent<Image>();
-        arrowImg.sprite = circle;
-        arrowImg.color = new Color(0.95f, 0.85f, 0.35f, 0.88f);
-        arrowImg.raycastTarget = false;
+        // Переключатель день/ночь.
+        RectTransform nightRect = Rect("Night", canvas.transform, new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(-130f, -116f), new Vector2(180f, 72f));
+        var nightImg = nightRect.gameObject.AddComponent<Image>();
+        nightImg.color = new Color(0f, 0f, 0f, 0.42f);
+        nightButton = nightRect.gameObject.AddComponent<TapButton>();
+        Label(nightRect, "НОЧЬ", 30, TextAnchor.MiddleCenter, new Color(0.9f, 0.93f, 1f));
 
-        var distGo = new GameObject("Distance", typeof(RectTransform), typeof(Text));
-        distGo.transform.SetParent(arrowGo.transform, false);
-        var distRt = distGo.GetComponent<RectTransform>();
-        distRt.anchorMin = new Vector2(0f, 0f);
-        distRt.anchorMax = new Vector2(1f, 0f);
-        distRt.pivot = new Vector2(0.5f, 1f);
-        distRt.anchoredPosition = new Vector2(0f, -6f);
-        distRt.sizeDelta = new Vector2(220f, 40f);
-        var distText = distGo.GetComponent<Text>();
-        distText.font = font;
-        distText.fontSize = 26;
-        distText.alignment = TextAnchor.MiddleCenter;
-        distText.color = new Color(1f, 1f, 1f, 0.92f);
-        distText.raycastTarget = false;
+        // Радар.
+        RectTransform mapRect = Rect("Minimap", canvas.transform, new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(-176f, -330f), new Vector2(280f, 280f));
+        var mapBg = mapRect.gameObject.AddComponent<Image>();
+        mapBg.color = new Color(0.04f, 0.06f, 0.08f, 0.62f);
+        mapBg.raycastTarget = false;
+        mapRect.gameObject.AddComponent<RectMask2D>();
 
-        indGo.SetActive(false);
-        indicatorRoot = indRt;
-        indicatorArrow = arrowRt;
-        indicatorLabel = distText;
+        var content = new GameObject("MapContent", typeof(RectTransform));
+        content.transform.SetParent(mapRect, false);
+        var contentRt = content.GetComponent<RectTransform>();
+        contentRt.anchorMin = Vector2.zero;
+        contentRt.anchorMax = Vector2.one;
+        contentRt.offsetMin = Vector2.zero;
+        contentRt.offsetMax = Vector2.zero;
+
+        minimap = canvasGo.AddComponent<Minimap>();
+        minimap.pixelsPerMeter = 1.4f;
+        minimap.roadCenters = new[]
+        {
+            new Vector2(0f, -54f), new Vector2(0f, 54f), new Vector2(-54f, 0f), new Vector2(54f, 0f)
+        };
+        minimap.roadSizes = new[]
+        {
+            new Vector2(120f, 12f), new Vector2(120f, 12f), new Vector2(12f, 96f), new Vector2(12f, 96f)
+        };
+        minimap.roadLines = new RectTransform[minimap.roadCenters.Length];
+        for (int i = 0; i < minimap.roadLines.Length; i++)
+            minimap.roadLines[i] = MapDot(content.transform, "Road" + i, 0f, new Color(0.5f, 0.53f, 0.57f, 0.9f));
+
+        minimap.jobMarkers = new RectTransform[JobSpots.Length];
+        minimap.jobPositions = new Vector3[JobSpots.Length];
+        for (int i = 0; i < JobSpots.Length; i++)
+        {
+            minimap.jobMarkers[i] = MapDot(content.transform, "JobMark" + i, 14f, new Color(0.98f, 0.82f, 0.28f, 0.95f));
+            minimap.jobPositions[i] = JobSpots[i];
+        }
+
+        minimap.carMarker = MapDot(content.transform, "CarMark", 18f, new Color(0.95f, 0.42f, 0.35f, 1f));
+        MapDot(content.transform, "PlayerMark", 14f, new Color(0.4f, 0.78f, 1f, 1f));
 
         return hud;
+    }
+
+    static RectTransform MapDot(Transform parent, string name, float size, Color color)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = size > 0f ? new Vector2(size, size) : Vector2.zero;
+
+        var img = go.GetComponent<Image>();
+        if (size > 0f) img.sprite = circle;
+        img.color = color;
+        img.raycastTarget = false;
+        return rt;
     }
 
     static RectTransform Rect(string name, Transform parent, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)

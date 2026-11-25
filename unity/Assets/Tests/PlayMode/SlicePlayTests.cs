@@ -20,6 +20,7 @@ namespace BlackRussia.Tests
     {
         static readonly PropertyInfo MoveProp = typeof(InputHub).GetProperty("Move");
         static readonly PropertyInfo BrakeProp = typeof(InputHub).GetProperty("Brake");
+        static readonly PropertyInfo GasProp = typeof(InputHub).GetProperty("Gas");
         static readonly FieldInfo ActionField = typeof(InputHub).GetField("actionQueued", BindingFlags.Instance | BindingFlags.NonPublic);
 
         InputHub hub;
@@ -72,6 +73,12 @@ namespace BlackRussia.Tests
             set { BrakeProp.GetSetMethod(true).Invoke(hub, new object[] { value }); }
         }
 
+        bool Gas
+        {
+            get { return (bool)GasProp.GetValue(hub); }
+            set { GasProp.GetSetMethod(true).Invoke(hub, new object[] { value }); }
+        }
+
         void PressAction()
         {
             ActionField.SetValue(hub, true);
@@ -106,12 +113,12 @@ namespace BlackRussia.Tests
         [UnityTest]
         public IEnumerator _02_Walking_MovesAndStops()
         {
-            var indicator = GameObject.Find("CarIndicator");
-            Assert.IsNotNull(indicator, "В HUD нет указателя на машину");
-            Assert.IsTrue(indicator.activeSelf, "Указатель на машину не показан, хотя игрок далеко от неё");
-            var distLabel = indicator.transform.Find("Arrow/Distance");
-            Assert.IsNotNull(distLabel, "У указателя нет текста расстояния");
-            Assert.That(distLabel.GetComponent<Text>().text, Does.Match(@"^\d+ м$"), "Расстояние до машины не показано");
+            var map = Object.FindAnyObjectByType<Minimap>();
+            Assert.IsNotNull(map, "В HUD нет радара");
+            Assert.IsNotNull(map.carMarker, "На радаре нет метки машины");
+            Assert.AreEqual(4, map.jobMarkers.Length, "На радаре не все точки работы");
+            Assert.AreNotEqual(Vector2.zero, map.carMarker.anchoredPosition, "Метка машины не легла на радар");
+            Assert.AreNotEqual(Vector2.zero, map.roadLines[0].sizeDelta, "Дорога на радаре не нарисована");
 
             Vector3 start = player.transform.position;
 
@@ -178,8 +185,10 @@ namespace BlackRussia.Tests
             Assert.Greater(speed, 25f, "Машина не разгоняется (скорость " + speed.ToString("0.0") + " км/ч)");
             Assert.LessOrEqual(speed, car.maxSpeedKmh + 1f, "Машина превысила максималку");
 
-            var source = car.GetComponent<AudioSource>();
-            Assert.IsNotNull(source, "У машины нет AudioSource для двигателя");
+            var engine = car.GetComponent<EngineSound>();
+            Assert.IsNotNull(engine, "У машины нет звука двигателя");
+            var source = engine.Source;
+            Assert.IsNotNull(source, "Источник звука двигателя не создан");
             Assert.IsNotNull(source.clip, "Клип двигателя не сгенерирован");
             Assert.Greater(source.volume, 0f, "Звук двигателя выключен при вождении");
             Assert.Greater(source.pitch, 1.2f, "Тон двигателя не растёт со скоростью: " + source.pitch.ToString("0.00"));
@@ -292,7 +301,7 @@ namespace BlackRussia.Tests
 
             float dist = Vector3.Distance(player.transform.position, job.stand.position);
             Assert.Less(dist, 2.8f, "Игрок не дошёл до работы, осталось " + dist.ToString("0.0") + " м");
-            Assert.AreEqual("Работать", hud.actionLabel.text, "Кнопка действия не «Работать»");
+            Assert.AreEqual(job.title, hud.actionLabel.text, "Кнопка действия не показывает название работы");
 
             PressAction();
             yield return null;
@@ -370,6 +379,97 @@ namespace BlackRussia.Tests
 
             Assert.IsTrue(File.Exists(dir + "/slice-preview.png"), "Кадр не сохранился");
             Debug.Log("[Slice] Кадр сцены: " + dir + "/slice-preview.png");
+        }
+
+        [UnityTest]
+        public IEnumerator _10_Traffic_CarsDriveRing()
+        {
+            var traffic = Object.FindObjectsByType<TrafficCar>(FindObjectsSortMode.None);
+            Assert.GreaterOrEqual(traffic.Length, 4, "На кольце нет NPC-машин");
+
+            var before = new Vector3[traffic.Length];
+            for (int i = 0; i < traffic.Length; i++) before[i] = traffic[i].transform.position;
+
+            yield return new WaitForSeconds(1.2f);
+
+            int moved = 0;
+            for (int i = 0; i < traffic.Length; i++)
+            {
+                if (Vector3.Distance(before[i], traffic[i].transform.position) > 0.5f) moved++;
+            }
+
+            Debug.Log("[Slice] Трафик: машин " + traffic.Length + ", сдвинулось " + moved);
+            Assert.GreaterOrEqual(moved, 3, "NPC-машины стоят на месте");
+        }
+
+        [UnityTest]
+        public IEnumerator _11_Night_SwitchesLights()
+        {
+            var dayNight = Object.FindAnyObjectByType<DayNight>();
+            Assert.IsNotNull(dayNight, "В сцене нет переключателя день/ночь");
+            Assert.IsNotNull(dayNight.toggleButton, "Нет кнопки НОЧЬ");
+
+            float dayIntensity = dayNight.sun != null ? dayNight.sun.intensity : 0f;
+
+            dayNight.toggleButton.Pressed = true;
+            yield return null;
+            yield return null;
+
+            Assert.IsTrue(dayNight.night, "Ночь не включилась");
+            Assert.Less(dayNight.sun.intensity, dayIntensity * 0.5f, "Солнце не погасло ночью");
+
+            var lights = car.GetComponentsInChildren<Light>(true);
+            Assert.GreaterOrEqual(lights.Length, 2, "У машины нет фар");
+            Assert.IsTrue(lights[0].enabled, "Фары не включились ночью");
+
+            dayNight.toggleButton.Pressed = true;
+            yield return null;
+            yield return null;
+
+            Assert.IsFalse(dayNight.night, "День не вернулся");
+            Assert.IsFalse(lights[0].enabled, "Фары не выключились днём");
+            Debug.Log("[Slice] Ночь: солнце " + dayNight.sun.intensity.ToString("0.00") + " днём, фары переключаются");
+        }
+
+        [UnityTest]
+        public IEnumerator _12_GasButton_DrivesCar()
+        {
+            yield return SeatInCar();
+
+            Assert.IsNotNull(hub.gasButton, "В HUD нет кнопки ГАЗ");
+
+            Move = Vector2.zero;
+            Gas = true;
+            yield return new WaitForSeconds(1.5f);
+            Gas = false;
+
+            Debug.Log("[Slice] Кнопка ГАЗ: " + car.SpeedKmh.ToString("0.0") + " км/ч");
+            Assert.Greater(car.SpeedKmh, 12f, "Машина не едет от кнопки ГАЗ");
+        }
+
+        [UnityTest]
+        public IEnumerator _13_Cloud_PushesAndPullsProfile()
+        {
+            var cloud = Object.FindAnyObjectByType<CloudSave>();
+            Assert.IsNotNull(cloud, "Нет облачного сохранения");
+
+            // Стартовый Pull к боевому серверу может быть ещё в полёте.
+            float wait = 0f;
+            while (cloud.Busy && wait < 15f) { wait += Time.deltaTime; yield return null; }
+
+            cloud.baseUrl = "http://127.0.0.1:3000";
+            hud.money = 4321;
+
+            yield return cloud.Push();
+
+            if (!cloud.LastStatus.StartsWith("сохранено"))
+                Assert.Ignore("сервер не запущен: " + cloud.LastStatus);
+
+            hud.money = 0;
+            yield return cloud.Pull();
+
+            Assert.AreEqual(4321, hud.money, "Сервер не вернул сохранённые деньги");
+            Debug.Log("[Slice] Облако: " + cloud.LastStatus + ", деньги " + hud.money);
         }
 
         // ------------------------------------------------------------ помощники

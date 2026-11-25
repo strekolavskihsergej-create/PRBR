@@ -9,10 +9,12 @@ namespace BlackRussia
 
         public VirtualJoystick joystick;
         public HoldButton brakeButton;
+        public HoldButton gasButton;
         public TapButton actionButton;
 
         public Vector2 Move { get; private set; }
         public bool Brake { get; private set; }
+        public bool Gas { get; private set; }
 
         bool actionQueued;
 
@@ -23,6 +25,7 @@ namespace BlackRussia
         {
             Vector2 move = joystick != null ? joystick.Value : Vector2.zero;
             bool brake = brakeButton != null && brakeButton.Held;
+            bool gas = gasButton != null && gasButton.Held;
 
             if (actionButton != null && actionButton.Pressed)
             {
@@ -36,10 +39,12 @@ namespace BlackRussia
             if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) move.x = -1f;
             if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x = 1f;
             if (Input.GetKey(KeyCode.Space)) brake = true;
+            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) gas = true;
             if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.F)) actionQueued = true;
 
             Move = Vector2.ClampMagnitude(move, 1f);
             Brake = brake;
+            Gas = gas;
         }
 
         public bool ConsumeAction()
