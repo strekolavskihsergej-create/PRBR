@@ -585,6 +585,53 @@ namespace BlackRussia.Tests
             Debug.Log("[Slice] Банды: район «" + zone.zoneName + "» забран, бойцов " + killed);
         }
 
+        [UnityTest]
+        public IEnumerator _18_Gangs_AttackPlayerInTheirTurf()
+        {
+            // Берём район с живыми бойцами (сцена свежая — все районы чужие).
+            GangZone[] zones = Object.FindObjectsByType<GangZone>(FindObjectsSortMode.None);
+            Assert.GreaterOrEqual(zones.Length, 1, "В городе нет районов");
+
+            GangZone zone = null;
+            GangMember[] allMembers = Object.FindObjectsByType<GangMember>(FindObjectsSortMode.None);
+            for (int i = 0; i < zones.Length; i++)
+            {
+                if (zones[i] == null || zones[i].captured) continue;
+                int alive = 0;
+                for (int j = 0; j < allMembers.Length; j++)
+                    if (allMembers[j] != null && allMembers[j].zone == zones[i] && allMembers[j].GetComponent<CombatTarget>().IsAlive) alive++;
+                if (alive > 0) { zone = zones[i]; break; }
+            }
+            Assert.IsNotNull(zone, "Нет района с живыми бойцами");
+
+            // Игрок пешком, ставим в центр чужого района.
+            CombatTarget combat = player.GetComponent<CombatTarget>();
+            Assert.IsNotNull(combat, "У игрока нет здоровья");
+            combat.maxHealth = 500;
+            combat.ResetHealth();
+
+            player.transform.position = zone.transform.position + new Vector3(0f, 0.2f, 0f);
+            Physics.SyncTransforms();
+
+            int healthBefore = combat.Health;
+            float t0 = Time.time;
+            while (Time.time - t0 < 2.5f)
+            {
+                // Держим игрока в районе, чтобы бойцы не потеряли цель и продолжали атаку.
+                if (Vector3.Distance(player.transform.position, zone.transform.position) > zone.radius * 0.6f)
+                {
+                    player.transform.position = zone.transform.position + new Vector3(0f, 0.2f, 0f);
+                    Physics.SyncTransforms();
+                }
+                yield return null;
+            }
+
+            int healthAfter = combat.Health;
+            Debug.Log("[Slice] Банды атакуют игрока: здоровье " + healthBefore + " -> " + healthAfter);
+
+            Assert.Less(healthAfter, healthBefore, "Бойцы не сняли здоровье игроку — остались стоять на месте");
+        }
+
         // ------------------------------------------------------------ помощники
 
         IEnumerator WalkToCar()
