@@ -1,0 +1,417 @@
+using System.Collections;
+using System.IO;
+using System.Reflection;
+using BlackRussia;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace BlackRussia.Tests
+{
+    /// <summary>
+    /// Прогон вертикального среза в реальном PlayMode: ходьба, посадка, разгон,
+    /// задний ход после удержания тормоза, заезд на бордюр 0.15 м и HUD.
+    /// Ввод подставляется в InputHub через рефлексию — Update хаба отключается,
+    /// дальше работают настоящие игровые скрипты и физика.
+    /// </summary>
+    public class SlicePlayTests
+    {
+        static readonly PropertyInfo MoveProp = typeof(InputHub).GetProperty("Move");
+        static readonly PropertyInfo BrakeProp = typeof(InputHub).GetProperty("Brake");
+        static readonly FieldInfo ActionField = typeof(InputHub).GetField("actionQueued", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        InputHub hub;
+        CarController car;
+        PlayerCharacter player;
+        Hud hud;
+        CarSeat seat;
+        ThirdPersonCamera cam;
+
+        [UnitySetUp]
+        public IEnumerator LoadSlice()
+        {
+            PlayerPrefs.DeleteAll();
+            SceneManager.LoadScene("BlackRussia", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return new WaitForFixedUpdate();
+
+            hub = Object.FindAnyObjectByType<InputHub>();
+            car = Object.FindAnyObjectByType<CarController>();
+            player = Object.FindAnyObjectByType<PlayerCharacter>();
+            hud = Object.FindAnyObjectByType<Hud>();
+            seat = Object.FindAnyObjectByType<CarSeat>();
+            cam = Object.FindAnyObjectByType<ThirdPersonCamera>();
+
+            Assert.IsNotNull(hub, "InputHub не найден в сцене");
+            Assert.IsNotNull(car, "CarController не найден в сцене");
+            Assert.IsNotNull(player, "PlayerCharacter не найден в сцене");
+            Assert.IsNotNull(hud, "Hud не найден в сцене");
+            Assert.IsNotNull(seat, "CarSeat не найден в сцене");
+            Assert.IsNotNull(cam, "ThirdPersonCamera не найден в сцене");
+
+            // Хаб больше не перетирает состояние ввода каждый кадр — ввод задаём мы.
+            hub.enabled = false;
+            Move = Vector2.zero;
+            Brake = false;
+        }
+
+        // ------------------------------------------------------------ ввод
+
+        Vector2 Move
+        {
+            get { return (Vector2)MoveProp.GetValue(hub); }
+            set { MoveProp.GetSetMethod(true).Invoke(hub, new object[] { value }); }
+        }
+
+        bool Brake
+        {
+            get { return (bool)BrakeProp.GetValue(hub); }
+            set { BrakeProp.GetSetMethod(true).Invoke(hub, new object[] { value }); }
+        }
+
+        void PressAction()
+        {
+            ActionField.SetValue(hub, true);
+        }
+
+        Vector2 CameraRelative(Vector3 worldDir)
+        {
+            Camera c = Camera.main;
+            if (c == null) return new Vector2(worldDir.x, worldDir.z);
+            Vector3 local = Quaternion.Inverse(c.transform.rotation) * worldDir;
+            return new Vector2(local.x, local.z);
+        }
+
+        // ------------------------------------------------------------ сценарии
+
+        [UnityTest]
+        public IEnumerator _01_Hud_ShowsMoneyAndFps()
+        {
+            yield return new WaitForSeconds(1.1f);
+
+            Assert.IsNotNull(hud.moneyText, "HUD: нет текста денег");
+            Assert.AreEqual(Hud.FormatMoney(15000), hud.moneyText.text, "HUD: деньги показаны неверно");
+            Assert.AreEqual("15 000 ₽", hud.moneyText.text, "HUD: ожидался формат «15 000 ₽»");
+
+            Assert.IsNotNull(hud.fpsText, "HUD: нет текста FPS");
+            string fps = hud.fpsText.text;
+            Debug.Log("[Slice] HUD: деньги='" + hud.moneyText.text + "', FPS='" + fps + "'");
+            Assert.That(fps, Does.Match(@"^\d+ FPS$"), "HUD: FPS не обновился, текст = '" + fps + "'");
+            Assert.Greater(int.Parse(fps.Split(' ')[0]), 0, "HUD: FPS равен нулю");
+        }
+
+        [UnityTest]
+        public IEnumerator _02_Walking_MovesAndStops()
+        {
+            var indicator = GameObject.Find("CarIndicator");
+            Assert.IsNotNull(indicator, "В HUD нет указателя на машину");
+            Assert.IsTrue(indicator.activeSelf, "Указатель на машину не показан, хотя игрок далеко от неё");
+            var distLabel = indicator.transform.Find("Arrow/Distance");
+            Assert.IsNotNull(distLabel, "У указателя нет текста расстояния");
+            Assert.That(distLabel.GetComponent<Text>().text, Does.Match(@"^\d+ м$"), "Расстояние до машины не показано");
+
+            Vector3 start = player.transform.position;
+
+            Move = new Vector2(0f, 1f);
+            yield return new WaitForSeconds(1.5f);
+            Move = Vector2.zero;
+            yield return new WaitForSeconds(0.6f);
+
+            float walked = Vector3.Distance(start, player.transform.position);
+            Debug.Log("[Slice] Ходьба: пройдено " + walked.ToString("0.00") + " м за 1.5 с");
+            Assert.Greater(walked, 2.5f, "Игрок почти не сдвинулся — ходьба не работает");
+            Assert.Greater(player.transform.position.z, start.z + 1f, "Игрок идёт не туда, куда смотрит камера");
+
+            Vector3 stopped = player.transform.position;
+            yield return new WaitForSeconds(0.4f);
+            Assert.Less(Vector3.Distance(stopped, player.transform.position), 0.15f, "Игрок не останавливается после отпускания джойстика");
+        }
+
+        [UnityTest]
+        public IEnumerator _03_Seat_EnterCarSwitchesControlAndCamera()
+        {
+            yield return WalkToCar();
+
+            Assert.IsFalse(seat.Occupied, "Игрок оказался в машине без нажатия кнопки");
+            Assert.IsTrue(hud.actionButton.activeSelf, "Кнопка «Сесть» не появилась рядом с машиной");
+            Assert.AreEqual("Сесть", hud.actionLabel.text, "Подпись кнопки действия не «Сесть»");
+
+            PressAction();
+            yield return null;
+            yield return null;
+
+            Assert.IsTrue(seat.Occupied, "Посадка не произошла");
+            Assert.IsTrue(car.hasDriver, "CarController.hasDriver не включился");
+            Assert.IsFalse(player.gameObject.activeSelf, "Игрок не спрятался в машине");
+            Assert.AreSame(car, hud.car, "HUD не переключился на машину");
+            Assert.AreSame(car.cameraTarget, cam.target, "Камера не переехала к машине");
+            Assert.AreEqual("Выйти", hud.actionLabel.text, "Подпись кнопки действия не «Выйти»");
+
+            PressAction();
+            yield return null;
+            yield return null;
+
+            Assert.IsFalse(seat.Occupied, "Выход из машины не сработал");
+            Assert.IsFalse(car.hasDriver, "hasDriver не выключился после выхода");
+            Assert.IsTrue(player.gameObject.activeSelf, "Игрок не вернулся на улицу");
+            Assert.AreSame(player.transform, cam.target, "Камера не вернулась к игроку");
+            Assert.Less(Vector3.Distance(player.transform.position, car.transform.position), 4.5f, "Игрок вышел слишком далеко от машины");
+        }
+
+        [UnityTest]
+        public IEnumerator _04_Drive_AcceleratesAndShowsSpeed()
+        {
+            yield return SeatInCar();
+
+            Move = new Vector2(0f, 1f);
+            yield return new WaitForSeconds(2.5f);
+
+            float speed = car.SpeedKmh;
+            var rb = car.GetComponent<Rigidbody>();
+            var groundedField = typeof(CarController).GetField("grounded", BindingFlags.Instance | BindingFlags.NonPublic);
+            Debug.Log("[Slice] Разгон: " + speed.ToString("0.0") + " км/ч за 2.5 с; sleeping=" + rb.IsSleeping() +
+                      ", kinematic=" + rb.isKinematic + ", grounded=" + (groundedField != null ? groundedField.GetValue(car) : null) +
+                      ", vel=" + rb.linearVelocity.ToString("0.000") + ", move=" + hub.Move + ", hasDriver=" + car.hasDriver);
+            Assert.Greater(speed, 25f, "Машина не разгоняется (скорость " + speed.ToString("0.0") + " км/ч)");
+            Assert.LessOrEqual(speed, car.maxSpeedKmh + 1f, "Машина превысила максималку");
+
+            var source = car.GetComponent<AudioSource>();
+            Assert.IsNotNull(source, "У машины нет AudioSource для двигателя");
+            Assert.IsNotNull(source.clip, "Клип двигателя не сгенерирован");
+            Assert.Greater(source.volume, 0f, "Звук двигателя выключен при вождении");
+            Assert.Greater(source.pitch, 1.2f, "Тон двигателя не растёт со скоростью: " + source.pitch.ToString("0.00"));
+
+            Assert.IsTrue(hud.speedText.enabled, "HUD не показывает скорость при вождении");
+            Assert.That(hud.speedText.text, Does.Contain("км/ч"), "HUD: скорость без единиц, текст = '" + hud.speedText.text + "'");
+            Assert.That(hud.speedText.text, Does.Not.Contain("R"), "HUD показывает задний ход при движении вперёд");
+
+            Move = Vector2.zero;
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator _05_Reverse_AfterHoldingBrake()
+        {
+            yield return SeatInCar();
+
+            Move = new Vector2(0f, 1f);
+            yield return new WaitForSeconds(2f);
+            Move = Vector2.zero;
+
+            float t0 = Time.time;
+            Brake = true;
+            while (!car.Reversing && Time.time - t0 < 5f) yield return null;
+
+            Assert.IsTrue(car.Reversing, "Задний ход не включился после удержания тормоза " + (Time.time - t0).ToString("0.00") + " с");
+            Assert.Less(Time.time - t0, 3f, "Задний ход включается слишком поздно — " + (Time.time - t0).ToString("0.00") + " с");
+
+            yield return new WaitForSeconds(1.5f);
+
+            float reverse = car.SpeedKmh;
+            Debug.Log("[Slice] Задний ход: " + reverse.ToString("0.0") + " км/ч, HUD = '" + hud.speedText.text + "'");
+            Assert.IsTrue(car.Reversing, "Задний ход сбросился, хотя тормоз удерживается");
+            Assert.Greater(reverse, 4f, "Машина почти не едет назад");
+            Assert.LessOrEqual(reverse, car.reverseSpeedKmh + 1f, "Задний ход быстрее заданного лимита");
+            Assert.That(hud.speedText.text, Does.Contain("R"), "HUD не показывает индикатор заднего хода");
+
+            Brake = false;
+            yield return new WaitForSeconds(0.3f);
+            Assert.IsFalse(car.Reversing, "Задний ход не отключился после отпускания тормоза");
+        }
+
+        [UnityTest]
+        public IEnumerator _06_Curb_CarClimbs15cmStep()
+        {
+            yield return SeatInCar();
+
+            // Отдельная ровная площадка и плита высотой 0.15 м — геометрия бордюра из сцены.
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ground.name = "TestGround";
+            ground.transform.position = new Vector3(1000f, -0.5f, 0f);
+            ground.transform.localScale = new Vector3(80f, 1f, 80f);
+
+            var curb = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            curb.name = "TestCurb";
+            curb.transform.position = new Vector3(1000f, 0.075f, -2f);
+            curb.transform.localScale = new Vector3(60f, 0.15f, 20f);
+
+            var rb = car.GetComponent<Rigidbody>();
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.position = new Vector3(1000f, 0.62f, -26f);
+            rb.rotation = Quaternion.identity;
+            Physics.SyncTransforms();
+
+            yield return new WaitForFixedUpdate();
+            float startY = car.transform.position.y;
+
+            Move = new Vector2(0f, 1f);
+            float maxY = startY;
+            float t0 = Time.time;
+            while (Time.time - t0 < 2.4f)
+            {
+                if (car.transform.position.y > maxY) maxY = car.transform.position.y;
+                yield return null;
+            }
+            Move = Vector2.zero;
+            yield return new WaitForSeconds(0.6f);
+
+            float finalY = car.transform.position.y;
+            Debug.Log("[Slice] Бордюр: старт y=" + startY.ToString("0.00") + ", максимум y=" + maxY.ToString("0.00") +
+                      ", после подъёма y=" + finalY.ToString("0.00") + ", подъём " + (maxY - startY).ToString("0.00") +
+                      " м, z=" + car.transform.position.z.ToString("0.0"));
+
+            Assert.Greater(car.transform.position.z, -12f, "Машина застряла перед бордюром (z=" + car.transform.position.z.ToString("0.0") + ")");
+            Assert.Greater(maxY - startY, 0.1f, "Машина не заехала на бордюр 0.15 м (подъём " + (maxY - startY).ToString("0.00") + " м)");
+            Assert.Less(maxY - startY, 0.35f, "Машина взлетает над бордюром (подъём " + (maxY - startY).ToString("0.00") + " м)");
+            Assert.Greater(finalY, startY + 0.1f, "Машина не удержалась на бордюре (y=" + finalY.ToString("0.00") + ")");
+        }
+
+        [UnityTest]
+        public IEnumerator _07_Job_PaysMoney()
+        {
+            var job = Object.FindAnyObjectByType<JobPoint>();
+            Assert.IsNotNull(job, "В сцене нет точки работы");
+            Assert.IsNotNull(job.stand, "У точки работы нет стойки");
+
+            int before = hud.money;
+
+            float t0 = Time.time;
+            while (Vector3.Distance(player.transform.position, job.stand.position) > 2.2f && Time.time - t0 < 10f)
+            {
+                Vector3 dir = job.stand.position - player.transform.position;
+                dir.y = 0f;
+                Move = CameraRelative(dir.normalized);
+                yield return null;
+            }
+            Move = Vector2.zero;
+            yield return new WaitForSeconds(0.3f);
+
+            float dist = Vector3.Distance(player.transform.position, job.stand.position);
+            Assert.Less(dist, 2.8f, "Игрок не дошёл до работы, осталось " + dist.ToString("0.0") + " м");
+            Assert.AreEqual("Работать", hud.actionLabel.text, "Кнопка действия не «Работать»");
+
+            PressAction();
+            yield return null;
+            yield return null;
+
+            Assert.AreEqual(before + job.pay, hud.money, "Зарплата не начислилась");
+            Assert.AreEqual(Hud.FormatMoney(before + job.pay), hud.moneyText.text, "HUD не обновил деньги после смены");
+            Assert.IsTrue(hud.toastText.enabled, "Всплывающее сообщение о зарплате не показано");
+            Debug.Log("[Slice] Работа: было " + before + ", стало " + hud.money + ", HUD = '" + hud.moneyText.text + "'");
+        }
+
+        [UnityTest]
+        public IEnumerator _08_Save_PersistsMoney()
+        {
+            var save = Object.FindAnyObjectByType<SaveProgress>();
+            Assert.IsNotNull(save, "В сцене нет сохранения прогресса");
+
+            hud.money = 22222;
+            yield return null;
+            save.Save();
+
+            Assert.AreEqual(22222, PlayerPrefs.GetInt("br.money", -1), "Деньги не сохранились в PlayerPrefs");
+
+            PlayerPrefs.SetInt("br.money", 31337);
+            save.Load();
+            Assert.AreEqual(31337, hud.money, "Загрузка не вернула сохранённые деньги");
+            Debug.Log("[Slice] Сохранение: записано 22222, загружено " + hud.money);
+        }
+
+        [UnityTest]
+        public IEnumerator _09_Preview_RendersFrame()
+        {
+            // Камера с RenderTexture рендерится самим URP на следующем кадре игры.
+            var camGo = new GameObject("PreviewCam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.fieldOfView = 55f;
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 320f;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.62f, 0.68f, 0.76f).linear;
+            camGo.transform.position = new Vector3(-52f, 3.4f, -57.5f);
+            camGo.transform.LookAt(new Vector3(-22f, 1.2f, -54.5f));
+
+            var rt = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            rt.antiAliasing = 4;
+            cam.targetTexture = rt;
+
+            yield return null;
+            yield return null;
+
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = rt;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+
+            // В RenderTexture приходят линейные значения — переводим в sRGB, иначе кадр тёмный.
+            Color[] pixels = tex.GetPixels();
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                Color c = pixels[i];
+                pixels[i] = new Color(Mathf.LinearToGammaSpace(c.r), Mathf.LinearToGammaSpace(c.g), Mathf.LinearToGammaSpace(c.b), 1f);
+            }
+            tex.SetPixels(pixels);
+            tex.Apply();
+            RenderTexture.active = previous;
+
+            const string dir = "D:/ZaharRP-Client/builds";
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(dir + "/slice-preview.png", tex.EncodeToPNG());
+
+            cam.targetTexture = null;
+            Object.Destroy(tex);
+            Object.Destroy(rt);
+            Object.Destroy(camGo);
+
+            Assert.IsTrue(File.Exists(dir + "/slice-preview.png"), "Кадр не сохранился");
+            Debug.Log("[Slice] Кадр сцены: " + dir + "/slice-preview.png");
+        }
+
+        // ------------------------------------------------------------ помощники
+
+        IEnumerator WalkToCar()
+        {
+            float t0 = Time.time;
+            while (Vector3.Distance(player.transform.position, car.transform.position) > 2.8f && Time.time - t0 < 12f)
+            {
+                Vector3 toCar = car.transform.position - player.transform.position;
+                toCar.y = 0f;
+                Move = CameraRelative(toCar.normalized);
+                yield return null;
+            }
+
+            Move = Vector2.zero;
+            yield return new WaitForSeconds(0.3f);
+
+            float dist = Vector3.Distance(player.transform.position, car.transform.position);
+            Assert.Less(dist, 3.4f, "Игрок не смог дойти до машины, осталось " + dist.ToString("0.0") + " м");
+            Assert.Greater(dist, 0.5f, "Игрок стоит вплотную к машине и застрял");
+        }
+
+        IEnumerator SeatInCar()
+        {
+            yield return WalkToCar();
+
+            PressAction();
+            yield return null;
+            yield return null;
+
+            Assert.IsTrue(seat.Occupied, "Не удалось сесть в машину для этого теста");
+            Assert.IsTrue(car.hasDriver, "hasDriver не включился при посадке");
+
+            // Ставим машину на прямую ровную дорогу, вдали от домов и бордюров.
+            var rb = car.GetComponent<Rigidbody>();
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.position = new Vector3(-40f, 0.62f, -54f);
+            rb.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+        }
+    }
+}

@@ -45,3 +45,22 @@ example
 
 # local android build toolchain
 /.toolchain
+
+# Unity project caches
+unity/Library/
+unity/Logs/
+unity/UserSettings/
+unity/Temp/
+unity/obj/
+
+# Unity build artifacts and logs
+unity/Builds/
+/builds/
+/slice-build.log
+/android-build*.log
+/playmode*.log
+/playmode*.xml
+/verify.log
+/preview.log
+unity/.utmp/
+unity/Assets/Resources/PerformanceTestRun*
