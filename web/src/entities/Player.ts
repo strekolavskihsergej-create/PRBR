@@ -1,309 +1,239 @@
-import RAPIER, { type Collider, type KinematicCharacterController, type RigidBody } from '@dimforge/rapier3d-compat';
-import { Group, Quaternion, Vector3 } from 'three';
-import { Config } from '../core/Config';
+import RAPIER from '@dimforge/rapier3d-compat';
 import {
-  allocEntityId,
-  type CameraTarget,
-  type DamageInfo,
-  type Entity,
-  type IDamageable,
-  type IEnterable,
-  type V3,
-} from '../core/entities';
-import type { Game } from '../core/Game';
-import { animatePed, buildPed, PED_PALETTES, type PedPose, type PedRig } from '../gfx/PedBuilder';
-import { Groups, interactionGroups } from '../physics/Physics';
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshLambertMaterial,
+  Quaternion,
+  Scene,
+  Vector3,
+} from 'three';
+import { Physics } from '../physics/Physics';
+import {
+  GRAVITY,
+  JUMP_IMPULSE,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  PLAYER_SPRINT_MULT,
+  VEHICLE_ENTER_DIST,
+} from '../constants';
+import type { Input } from '../input/Input';
+import type { Vehicle } from './Vehicle';
 
-export interface PlayerMoveInput {
-  /** Camera-relative axes: x right, y forward, each -1..1. */
-  x: number;
-  y: number;
-  cameraYaw: number;
-  sprint: boolean;
-  walk: boolean;
-  jump: boolean;
-  aiming: boolean;
-}
+export class Player {
+  mesh: Group;
+  body: RAPIER.RigidBody;
+  controller: RAPIER.KinematicCharacterController;
+  position: Vector3 = new Vector3(0, 2, 0);
+  velocity: Vector3 = new Vector3();
+  yaw = 0;
+  health = 100;
+  armor = 0;
+  isInVehicle = false;
+  vehicle: Vehicle | null = null;
+  onGround = false;
+  private verticalVelocity = 0;
+  private _tmpMove = new Vector3();
+  private _tmpQ = new Quaternion();
 
-const P = Config.player;
-const CAPSULE_HALF_HEIGHT = (P.capsuleHeight - 2 * P.capsuleRadius) / 2;
-const CAPSULE_CENTER_Y = P.capsuleHeight / 2;
-const UP = new Vector3(0, 1, 0);
+  constructor(scene: Scene, physics: Physics) {
 
-/**
- * The protagonist: kinematic character controller on a capsule, procedural rig,
- * health/armor with regen, death → respawn, mount/dismount for vehicles.
- * All simulation happens in `fixedUpdate`; `update` only interpolates visuals.
- */
-export class Player implements Entity, IDamageable {
-  readonly id = allocEntityId();
-  readonly kind = 'player' as const;
-  readonly object3d: Group;
-  /** Feet position (interpolated for rendering). */
-  readonly position = new Vector3();
-  isAlive = true;
+    this.mesh = this.buildMesh();
+    scene.add(this.mesh);
 
-  readonly body: RigidBody;
-  readonly collider: Collider;
-  readonly controller: KinematicCharacterController;
-  readonly rig: PedRig;
-
-  /** Horizontal velocity (m/s), y is the vertical velocity. */
-  readonly velocity = new Vector3();
-  heading = 0;
-  grounded = false;
-  aiming = false;
-  health = P.maxHealth;
-  armor = P.maxArmor;
-  mounted: { vehicle: IEnterable & Entity; seat: number } | null = null;
-  deathTimer = 0;
-  /** Seconds since last damage (drives regen). */
-  sinceDamage = Infinity;
-  moveSpeed01 = 0;
-  /** Per-character tuning (characters system): 1 = baseline. */
-  readonly stats = { sprintMultiplier: 1, recoilMultiplier: 1, damageMultiplier: 1 };
-
-  readonly cameraTarget: CameraTarget;
-
-  private readonly prevPos = new Vector3();
-  private readonly currPos = new Vector3();
-  private readonly desired = new Vector3();
-  private readonly tmp = new Vector3();
-  private readonly wantVel = new Vector3();
-  private readonly pose: PedPose = { phase: 0, speed01: 0, aiming: false, handsUp: false, fallen: 0 };
-  private jumpHeld = false;
-  private readonly quat = new Quaternion();
-
-  constructor(private readonly game: Game, spawn: V3, heading: number) {
-    this.heading = heading;
-    this.rig = buildPed(PED_PALETTES.lucia);
-    this.object3d = this.rig.root;
-    this.object3d.name = 'player';
-    game.actorsRoot.add(this.object3d);
-
-    const physics = game.physics;
-    this.body = physics.createKinematicBody({ x: spawn.x, y: spawn.y + CAPSULE_CENTER_Y, z: spawn.z });
-    const desc = RAPIER.ColliderDesc.capsule(CAPSULE_HALF_HEIGHT, P.capsuleRadius).setMass(P.mass);
-    this.collider = physics.addCollider(desc, this.body, this, {
-      groups: Groups.PLAYER,
-      filter: Groups.STATIC | Groups.VEHICLE | Groups.PED | Groups.PICKUP | Groups.TRIGGER,
-      events: true,
-      friction: 0,
-    });
-    this.controller = physics.world.createCharacterController(Config.physics.characterOffset);
-    this.controller.setUp({ x: 0, y: 1, z: 0 });
-    this.controller.enableAutostep(P.autostepHeight, P.autostepMinWidth, true);
-    this.controller.enableSnapToGround(P.snapToGround);
-    this.controller.setApplyImpulsesToDynamicBodies(true);
-    this.controller.setCharacterMass(P.mass);
-    this.controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
-    this.controller.setMinSlopeSlideAngle((55 * Math.PI) / 180);
-    this.controller.setSlideEnabled(true);
-
-    this.currPos.set(spawn.x, spawn.y, spawn.z);
-    this.prevPos.copy(this.currPos);
-    this.position.copy(this.currPos);
-    this.cameraTarget = { position: this.position, quaternion: this.quat, velocity: this.velocity, kind: 'onFoot' };
-    this.syncVisual(1);
-  }
-
-  // --- Simulation ------------------------------------------------------------
-
-  fixedUpdate(dt: number, input: PlayerMoveInput): void {
-    this.prevPos.copy(this.currPos);
-    if (this.mounted) return;
-    if (!this.isAlive) {
-      // Real time: the WASTED card runs the clock at 0.25x and must line up with the respawn.
-      const scale = this.game.time.scale;
-      this.deathTimer -= scale > 0 ? dt / scale : dt;
-      this.velocity.x = 0;
-      this.velocity.z = 0;
-      this.applyGravityOnly(dt);
-      return;
-    }
-    this.sinceDamage += dt;
-    if (this.sinceDamage >= P.regenDelay && this.health < P.regenTarget) {
-      this.health = Math.min(P.regenTarget, this.health + P.regenRate * dt);
-    }
-
-    this.aiming = input.aiming;
-    const maxSpeed = input.walk ? P.walkSpeed : input.sprint ? P.sprintSpeed * this.stats.sprintMultiplier : P.runSpeed;
-    const len = Math.hypot(input.x, input.y);
-    const ix = len > 1 ? input.x / len : input.x;
-    const iy = len > 1 ? input.y / len : input.y;
-    const sinY = Math.sin(input.cameraYaw);
-    const cosY = Math.cos(input.cameraYaw);
-    // Camera yaw 0 looks toward -Z; "forward" is the camera's horizontal forward.
-    const fwdX = -sinY;
-    const fwdZ = -cosY;
-    const rightX = cosY;
-    const rightZ = -sinY;
-    this.wantVel.set((fwdX * iy + rightX * ix) * maxSpeed, 0, (fwdZ * iy + rightZ * ix) * maxSpeed);
-
-    const accel = len > 0.01 ? P.acceleration : P.deceleration;
-    this.tmp.set(this.wantVel.x - this.velocity.x, 0, this.wantVel.z - this.velocity.z);
-    const dvLen = this.tmp.length();
-    const maxDv = accel * dt;
-    if (dvLen > maxDv) this.tmp.multiplyScalar(maxDv / dvLen);
-    this.velocity.x += this.tmp.x;
-    this.velocity.z += this.tmp.z;
-
-    if (this.grounded) {
-      if (input.jump && !this.jumpHeld) {
-        this.velocity.y = P.jumpSpeed;
-        this.grounded = false;
-      } else if (this.velocity.y < 0) {
-        this.velocity.y = -1; // small downward bias keeps snap-to-ground engaged
-      }
-    } else {
-      this.velocity.y = Math.max(P.terminalFall, this.velocity.y + P.gravity * dt);
-    }
-    this.jumpHeld = input.jump;
-
-    this.moveBody(dt);
-
-    // Facing: toward movement (or camera yaw while aiming), limited turn rate.
-    let targetHeading = this.heading;
-    // Camera yaw 0 looks toward -Z while rig heading 0 faces +Z, hence the π offset.
-    if (this.aiming) targetHeading = input.cameraYaw + Math.PI;
-    else if (len > 0.01) targetHeading = Math.atan2(this.wantVel.x, this.wantVel.z);
-    this.heading = turnToward(this.heading, targetHeading, P.turnRateRadPerSec * dt);
-
-    const horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    this.moveSpeed01 = Math.min(1, horizontalSpeed / P.sprintSpeed);
-    this.pose.phase += dt * (4 + 6 * this.moveSpeed01) * (horizontalSpeed > 0.2 ? 1 : 0);
-  }
-
-  private applyGravityOnly(dt: number): void {
-    if (!this.grounded) this.velocity.y = Math.max(P.terminalFall, this.velocity.y + P.gravity * dt);
-    else this.velocity.y = -1;
-    this.moveBody(dt);
-  }
-
-  private moveBody(dt: number): void {
-    this.desired.set(this.velocity.x * dt, this.velocity.y * dt, this.velocity.z * dt);
-    this.controller.computeColliderMovement(
-      this.collider,
-      this.desired,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-      interactionGroups(Groups.PLAYER, Groups.STATIC | Groups.VEHICLE | Groups.PED),
+    this.body = physics.createKinematicCapsule(
+      0, 2, 0,
+      PLAYER_RADIUS,
+      (PLAYER_HEIGHT / 2) - PLAYER_RADIUS,
     );
-    const move = this.controller.computedMovement();
-    this.grounded = this.controller.computedGrounded();
-    const t = this.body.translation();
-    const nx = t.x + move.x;
-    const ny = t.y + move.y;
-    const nz = t.z + move.z;
-    this.body.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
-    this.currPos.set(nx, ny - CAPSULE_CENTER_Y, nz);
-    if (this.grounded && this.velocity.y < 0) this.velocity.y = -1;
-    // Hitting a ceiling while rising: kill vertical velocity so we do not "stick".
-    if (this.velocity.y > 0 && move.y < this.desired.y * 0.5) this.velocity.y = 0;
+
+    this.controller = physics.createCharacterController(0.08);
+    this.controller.enableSnapToGround(0.3);
+    this.controller.enableAutostep(0.5, 0.2, true);
+    this.controller.setMaxSlopeClimbAngle(50 * Math.PI / 180);
+    this.controller.setMinSlopeSlideAngle(30 * Math.PI / 180);
+    this.controller.setApplyImpulsesToDynamicBodies(true);
   }
 
-  // --- Visuals ---------------------------------------------------------------
+  private buildMesh(): Group {
+    const g = new Group();
 
-  update(_dt: number, alpha: number): void {
-    this.syncVisual(alpha);
+    // Body
+    const bodyMat = new MeshLambertMaterial({ color: 0x2244aa });
+    const bodyGeo = new BoxGeometry(0.6, 0.9, 0.3);
+    const body = new Mesh(bodyGeo, bodyMat);
+    body.position.y = 0.6;
+    body.castShadow = true;
+    g.add(body);
+
+    // Head
+    const headMat = new MeshLambertMaterial({ color: 0xd4a574 });
+    const headGeo = new BoxGeometry(0.42, 0.42, 0.42);
+    const head = new Mesh(headGeo, headMat);
+    head.position.y = 1.2;
+    head.castShadow = true;
+    g.add(head);
+
+    // Legs
+    const legMat = new MeshLambertMaterial({ color: 0x222244 });
+    const legGeo = new BoxGeometry(0.22, 0.6, 0.22);
+    for (const sx of [-0.17, 0.17]) {
+      const leg = new Mesh(legGeo, legMat);
+      leg.position.set(sx, 0.1, 0);
+      leg.castShadow = true;
+      g.add(leg);
+    }
+
+    return g;
   }
 
-  private syncVisual(alpha: number): void {
-    if (this.mounted) {
-      this.position.copy(this.mounted.vehicle.position);
+  update(dt: number, input: Input, vehicles: Vehicle[]) {
+    if (this.isInVehicle) {
+      this.syncWithVehicle();
       return;
     }
-    this.position.lerpVectors(this.prevPos, this.currPos, alpha);
-    this.object3d.position.copy(this.position);
-    this.object3d.rotation.y = this.heading;
-    this.quat.setFromAxisAngle(UP, this.heading);
-    this.pose.speed01 = this.isAlive ? this.moveSpeed01 : 0;
-    this.pose.aiming = this.aiming && this.isAlive;
-    this.pose.fallen = this.isAlive ? 0 : Math.min(1, (P.deathDuration - this.deathTimer) / 0.45);
-    animatePed(this.rig, this.pose);
-  }
 
-  // --- Damage / death --------------------------------------------------------
+    this.updateMovement(dt, input);
+    this.updateMesh();
 
-  applyDamage(info: DamageInfo): void {
-    if (!this.isAlive || (this.mounted !== null && info.type === 'vehicle')) return;
-    let amount = info.amount;
-    if (this.armor > 0) {
-      const absorbed = Math.min(this.armor, amount * P.armorAbsorb);
-      this.armor -= absorbed;
-      amount -= absorbed;
+    // Check enter vehicle
+    if (input.justPressed('action')) {
+      const nearest = this.nearestVehicle(vehicles);
+      if (nearest && this.position.distanceTo(nearest.position) < VEHICLE_ENTER_DIST) {
+        this.enterVehicle(nearest);
+      }
     }
-    this.health -= amount;
-    this.sinceDamage = 0;
-    // Hurt/death/jump cues are played by the audio system (eventCues / footstepDriver) from these events.
-    this.game.events.emit('player:damaged', { amount: info.amount, source: info.source ?? null });
-    if (this.health <= 0) this.die();
   }
 
-  private die(): void {
-    this.health = 0;
-    this.isAlive = false;
-    this.deathTimer = P.deathDuration;
-    this.velocity.set(0, this.velocity.y, 0);
-    this.game.events.emit('player:died', { position: { x: this.position.x, y: this.position.y, z: this.position.z } });
+  private updateMovement(dt: number, input: Input) {
+    const { x: moveX, y: moveZ } = input.getMove();
+    const sprint = input.isHeld('sprint');
+    const jump = input.justPressed('jump');
+    const speed = PLAYER_SPEED * (sprint ? PLAYER_SPRINT_MULT : 1);
+
+    // Gravity
+    if (!this.onGround) {
+      this.verticalVelocity += GRAVITY * dt;
+    } else if (jump) {
+      this.verticalVelocity = JUMP_IMPULSE;
+      this.onGround = false;
+    } else {
+      this.verticalVelocity = 0;
+    }
+
+    // Move direction relative to camera yaw
+    const camYaw = input.getCameraYaw();
+    const fwd = new Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+    const right = new Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
+
+    this._tmpMove.set(0, 0, 0);
+    if (moveX !== 0 || moveZ !== 0) {
+      this._tmpMove.addScaledVector(fwd, -moveZ);
+      this._tmpMove.addScaledVector(right, moveX);
+      this._tmpMove.normalize().multiplyScalar(speed * dt);
+      this.yaw = Math.atan2(-this._tmpMove.x, -this._tmpMove.z);
+    }
+
+    this._tmpMove.y = this.verticalVelocity * dt;
+
+    const collider = this.body.collider(0);
+    this.controller.computeColliderMovement(
+      collider,
+      this._tmpMove,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+    );
+
+    const corrected = this.controller.computedMovement();
+    const pos = this.body.translation();
+    this.body.setNextKinematicTranslation({
+      x: pos.x + corrected.x,
+      y: pos.y + corrected.y,
+      z: pos.z + corrected.z,
+    });
+
+    this.onGround = this.controller.computedGrounded();
+    if (this.onGround && this.verticalVelocity < 0) {
+      this.verticalVelocity = 0;
+    }
+
+    const t = this.body.translation();
+    this.position.set(t.x, t.y, t.z);
   }
 
-  /** Called by the system when the death timer expires. */
-  respawn(position: V3, heading: number, reason: 'wasted' | 'busted'): void {
-    this.health = P.maxHealth;
+  private updateMesh() {
+    this.mesh.position.copy(this.position);
+    this._tmpQ.setFromAxisAngle(new Vector3(0, 1, 0), this.yaw);
+    this.mesh.quaternion.copy(this._tmpQ);
+  }
+
+  private syncWithVehicle() {
+    if (!this.vehicle) return;
+    this.position.copy(this.vehicle.position);
+    this.mesh.visible = false;
+  }
+
+  enterVehicle(v: Vehicle) {
+    this.isInVehicle = true;
+    this.vehicle = v;
+    v.occupant = this;
+    this.mesh.visible = false;
+    this.body.setEnabled(false);
+  }
+
+  exitVehicle() {
+    if (!this.vehicle) return;
+    const v = this.vehicle;
+    this.vehicle = null;
+    v.occupant = null;
+    this.isInVehicle = false;
+    this.mesh.visible = true;
+    this.body.setEnabled(true);
+
+    // Eject player to the side
+    const side = new Vector3(2, 0, 0).applyQuaternion(v.mesh.quaternion);
+    const exit = v.position.clone().add(side);
+    exit.y = v.position.y + 0.5;
+    this.body.setNextKinematicTranslation(exit);
+    this.position.copy(exit);
+    this.updateMesh();
+  }
+
+  private nearestVehicle(vehicles: Vehicle[]): Vehicle | null {
+    let nearest: Vehicle | null = null;
+    let nearestDist = VEHICLE_ENTER_DIST;
+    for (const v of vehicles) {
+      const d = v.position.distanceTo(this.position);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearest = v;
+      }
+    }
+    return nearest;
+  }
+
+  distanceTo(other: Vector3): number {
+    return this.position.distanceTo(other);
+  }
+
+  takeDamage(amount: number) {
+    if (this.armor > 0) {
+      const ab = Math.min(this.armor, amount * 0.5);
+      this.armor -= ab;
+      amount -= ab;
+    }
+    this.health = Math.max(0, this.health - amount);
+  }
+
+  respawn(x = 0, z = 0) {
+    this.health = 100;
     this.armor = 0;
-    this.isAlive = true;
-    this.deathTimer = 0;
-    this.sinceDamage = Infinity;
-    this.teleport(position, heading);
-    this.game.events.emit('player:respawned', { position: { x: position.x, y: position.y, z: position.z }, reason });
+    this.isInVehicle = false;
+    this.vehicle = null;
+    this.mesh.visible = true;
+    this.body.setEnabled(true);
+    this.body.setNextKinematicTranslation({ x, y: 2, z });
+    this.position.set(x, 2, z);
+    this.verticalVelocity = 0;
   }
-
-  // --- Placement -------------------------------------------------------------
-
-  teleport(position: V3, heading?: number): void {
-    const center = { x: position.x, y: position.y + CAPSULE_CENTER_Y, z: position.z };
-    this.body.setTranslation(center, true);
-    this.body.setNextKinematicTranslation(center);
-    // The character controller reads the collider's pose, which otherwise lags one step behind.
-    this.game.physics.world.propagateModifiedBodyPositionsToColliders();
-    this.currPos.set(position.x, position.y, position.z);
-    this.prevPos.copy(this.currPos);
-    this.velocity.set(0, 0, 0);
-    this.grounded = false;
-    if (heading !== undefined) this.heading = heading;
-    this.syncVisual(1);
-  }
-
-  mount(vehicle: IEnterable & Entity, seat: number): void {
-    if (this.mounted) return;
-    this.mounted = { vehicle, seat };
-    this.collider.setEnabled(false);
-    this.object3d.visible = false;
-    this.velocity.set(0, 0, 0);
-    this.aiming = false;
-    this.game.events.emit('player:mounted', { vehicle, seat });
-  }
-
-  dismount(position: V3): void {
-    if (!this.mounted) return;
-    this.mounted = null;
-    this.collider.setEnabled(true);
-    this.object3d.visible = true;
-    this.teleport(position);
-    this.game.events.emit('player:dismounted', { position: { x: position.x, y: position.y, z: position.z } });
-  }
-
-  dispose(): void {
-    this.game.actorsRoot.remove(this.object3d);
-    this.game.physics.world.removeCharacterController(this.controller);
-    this.game.physics.removeBody(this.body);
-  }
-}
-
-function turnToward(current: number, target: number, maxDelta: number): number {
-  let diff = target - current;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  if (Math.abs(diff) <= maxDelta) return target;
-  return current + Math.sign(diff) * maxDelta;
 }

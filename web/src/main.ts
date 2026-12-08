@@ -1,23 +1,20 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { Game } from './core/Game';
-import { preloadFacades } from './gfx/facades';
+import { Game } from './Game';
 
-async function boot(): Promise<void> {
-  // The compat build embeds the WASM; it must be initialised before any world exists.
+async function main() {
   await RAPIER.init();
-  // Facade photos are composited into materials at build time, so they load first.
-  await preloadFacades();
-  const canvas = document.getElementById('game') as HTMLCanvasElement | null;
-  if (!canvas) throw new Error('missing #game canvas');
-  const game = new Game(canvas);
-  (window as unknown as { __game: Game }).__game = game;
-  await game.start();
+  const game = new Game();
+  game.start();
+
+  // Expose for debugging
+  (window as unknown as Record<string, unknown>).__game = game;
 }
 
-boot().catch((err) => {
-  console.error('[boot]', err);
-  const el = document.createElement('div');
-  el.className = 'hint';
-  el.textContent = `LEONIDA failed to start: ${err instanceof Error ? err.message : String(err)}`;
-  document.body.appendChild(el);
+main().catch((err) => {
+  console.error('[Black Russia] Fatal error:', err);
+  document.body.innerHTML = `<div style="color:#fff;padding:20px;font-family:sans-serif">
+    <h2>Ошибка запуска игры</h2>
+    <pre>${String(err)}</pre>
+    <button onclick="location.reload()" style="margin-top:12px;padding:8px 16px">Перезагрузить</button>
+  </div>`;
 });
