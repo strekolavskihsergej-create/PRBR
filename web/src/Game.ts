@@ -15,6 +15,7 @@ import { Network } from './systems/Network';
 import { Economy } from './systems/Economy';
 import { Wanted } from './systems/Wanted';
 import { Traffic } from './systems/Traffic';
+import { Jobs } from './systems/Jobs';
 import { Input } from './input/Input';
 import { HUD } from './ui/HUD';
 import { Physics } from './physics/Physics';
@@ -34,6 +35,7 @@ export class Game {
   economy!: Economy;
   wanted!: Wanted;
   traffic!: Traffic;
+  jobs!: Jobs;
   input!: Input;
   hud!: HUD;
 
@@ -90,6 +92,10 @@ export class Game {
     // Traffic
     this.traffic = new Traffic(this.scene, this.physics);
 
+    // Jobs
+    this.jobs = new Jobs(this.scene);
+    this.hud.onJobSelect = (type) => this.jobs.start(type, this.hud);
+
     // Network
     this.network = new Network(this.player, this.scene, this.hud);
 
@@ -124,6 +130,7 @@ export class Game {
     this.player.update(dt, this.input, this.traffic.getVehicles());
     this.cameraSystem.update(dt);
     this.traffic.update(dt);
+    this.jobs.update(dt, this.player, this.economy, this.wanted, this.hud, this.input);
     this.network.update(dt);
 
     // HUD
@@ -133,6 +140,7 @@ export class Game {
       { x: this.player.position.x, z: this.player.position.z },
       this.player.yaw,
       [],
+      this.jobs.getMarkers(),
     );
 
     // Input flush

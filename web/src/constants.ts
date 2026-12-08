@@ -30,3 +30,7 @@ export const WANTED_DECAY_TIME = 30;
 export const MONEY_START = 5000;
 
 export const SERVER_DEFAULT = 'https://black-russia-server-ozgr.onrender.com';
+
+export const JOB_PICKUP_DIST = 6;
+export const JOB_DROPOFF_DIST = 6;
+export const ROBBERY_DURATION = 8;

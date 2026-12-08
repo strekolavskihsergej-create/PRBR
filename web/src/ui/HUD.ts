@@ -1,4 +1,5 @@
-import type { Input } from '../input/Input';
+﻿import type { Input } from '../input/Input';
+import type { JobType } from '../systems/Jobs';
 import type { Player } from '../entities/Player';
 import type { Economy } from '../systems/Economy';
 import type { Wanted } from '../systems/Wanted';
@@ -20,6 +21,11 @@ export class HUD {
   private minimapCtx!: CanvasRenderingContext2D;
   private notifContainer!: HTMLElement;
   private loginOverlay!: HTMLElement;
+  private jobPanel!: HTMLElement;
+  private jobObjectiveEl!: HTMLElement;
+  private jobProgressWrap!: HTMLElement;
+  private jobProgressFill!: HTMLElement;
+  onJobSelect: ((type: JobType) => void) | null = null;
   private notifications: Notif[] = [];
 
   constructor() {
@@ -111,6 +117,23 @@ export class HUD {
       .login-btn:hover { opacity:.85; }
       .login-btn:disabled { opacity:.5;cursor:default; }
       .login-label { color:#aaa;font:400 11px 'Arial',sans-serif; }
+      #job-panel { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 155px);left:20px;
+        background:rgba(0,0,0,.62);border-radius:10px;padding:6px 8px;
+        display:flex;flex-direction:column;gap:5px;pointer-events:auto; }
+      #job-panel span { color:#aaa;font:600 9px Arial,sans-serif;text-transform:uppercase; }
+      .job-btn { border:none;border-radius:7px;font:700 11px Arial,sans-serif;padding:6px 10px;
+        cursor:pointer;text-align:left;color:#fff; }
+      .job-taxi    { background:rgba(200,160,0,.9);color:#111; }
+      .job-courier { background:rgba(40,120,220,.9); }
+      .job-robbery { background:rgba(220,40,40,.9); }
+      #job-objective { position:absolute;top:calc(env(safe-area-inset-top,12px) + 68px);
+        left:50%;transform:translateX(-50%);white-space:nowrap;
+        background:rgba(0,0,0,.7);color:#fff;padding:5px 16px;border-radius:20px;
+        font:600 12px Arial,sans-serif;display:none;pointer-events:none; }
+      #job-progress-wrap { position:absolute;top:calc(env(safe-area-inset-top,12px) + 96px);
+        left:50%;transform:translateX(-50%);width:180px;height:8px;
+        background:rgba(0,0,0,.5);border-radius:4px;overflow:hidden;display:none; }
+      #job-progress-fill { height:100%;background:#dd2222;width:0%;transition:width .1s; }
     `;
     document.head.appendChild(style);
 
@@ -164,6 +187,34 @@ export class HUD {
     this.loginOverlay = document.createElement('div');
     this.loginOverlay.id = 'login-overlay';
     this.root.appendChild(this.loginOverlay);
+    // ── JOB PANEL ────────────────────────────────────────────────────────
+    this.jobPanel = document.createElement('div');
+    this.jobPanel.id = 'job-panel';
+    this.jobPanel.innerHTML = `
+      <span>Работы</span>
+      <button class="job-btn job-taxi"    id="jb-taxi">🚕 Таксист</button>
+      <button class="job-btn job-courier" id="jb-courier">📦 Курьер</button>
+      <button class="job-btn job-robbery" id="jb-robbery">🔫 Ограбление</button>
+    `;
+    this.root.appendChild(this.jobPanel);
+    ['taxi','courier','robbery'].forEach((t) => {
+      document.getElementById(`jb-${t}`)!.addEventListener('click', () => {
+        if (this.onJobSelect) this.onJobSelect(t as JobType);
+        this.jobPanel.style.display = 'none';
+      });
+    });
+
+    // ── JOB OBJECTIVE ────────────────────────────────────────────────────
+    this.jobObjectiveEl = document.createElement('div');
+    this.jobObjectiveEl.id = 'job-objective';
+    this.root.appendChild(this.jobObjectiveEl);
+
+    this.jobProgressWrap = document.createElement('div');
+    this.jobProgressWrap.id = 'job-progress-wrap';
+    this.jobProgressFill = document.createElement('div');
+    this.jobProgressFill.id = 'job-progress-fill';
+    this.jobProgressWrap.appendChild(this.jobProgressFill);
+    this.root.appendChild(this.jobProgressWrap);
   }
 
   showLogin(onJoin: (username: string, serverUrl: string) => void) {
@@ -236,6 +287,7 @@ export class HUD {
     playerPos: { x: number; z: number },
     playerYaw: number,
     remotePlayers: Array<{ x: number; z: number }>,
+    markers: Array<{ x: number; z: number; color: string }> = [],
   ) {
     const ctx = this.minimapCtx;
     const s = MINIMAP_SIZE;
@@ -283,6 +335,25 @@ export class HUD {
       ctx.fill();
     }
 
+
+    // Job markers
+    for (const mk of markers) {
+      const dx = (mk.x - playerPos.x) * scale;
+      const dz = (mk.z - playerPos.z) * scale;
+      const px = half + dx;
+      const pz = half + dz;
+      ctx.fillStyle = mk.color;
+      ctx.beginPath();
+      if (px < 0 || px > s || pz < 0 || pz > s) {
+        // Clamp to edge as small square
+        const cx2 = Math.max(4, Math.min(s - 4, px));
+        const cz2 = Math.max(4, Math.min(s - 4, pz));
+        ctx.rect(cx2 - 3, cz2 - 3, 6, 6);
+      } else {
+        ctx.arc(px, pz, 5, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
     // Player (center, arrow)
     ctx.save();
     ctx.translate(half, half);
@@ -404,6 +475,24 @@ export class HUD {
     makeBtn('btn-brake', '🛑', 'brake');
   }
 
+  setJobObjective(text: string) {
+    if (text) {
+      this.jobObjectiveEl.textContent = text;
+      this.jobObjectiveEl.style.display = 'block';
+    } else {
+      this.jobObjectiveEl.style.display = 'none';
+      this.jobPanel.style.display = 'flex';
+    }
+  }
+
+  setJobProgress(t: number) {
+    if (t < 0) {
+      this.jobProgressWrap.style.display = 'none';
+    } else {
+      this.jobProgressWrap.style.display = 'block';
+      this.jobProgressFill.style.width = `${Math.min(t * 100, 100)}%`;
+    }
+  }
   registerInput(input: Input) {
     (window as unknown as Record<string, unknown>).__joyInput = input;
   }
