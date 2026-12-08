@@ -143,7 +143,7 @@ export class Vehicle {
     }
 
     // Headlights
-    const lightMat = new MeshLambertMaterial({ color: 0xffffee, emissive: 0xffffaa });
+    const lightMat = new MeshLambertMaterial({ color: 0xffffee, emissive: 0xffffcc, emissiveIntensity: 0.8 });
     const lgeo = new BoxGeometry(0.3, 0.2, 0.08);
     for (const sx of [-0.3, 0.3]) {
       const hl = new Mesh(lgeo, lightMat);
@@ -151,11 +151,49 @@ export class Vehicle {
       g.add(hl);
     }
     // Taillights
-    const tailMat = new MeshLambertMaterial({ color: 0xdd2222, emissive: 0x880000 });
+    const tailMat = new MeshLambertMaterial({ color: 0xdd2222, emissive: 0xaa0000, emissiveIntensity: 0.8 });
     for (const sx of [-0.3, 0.3]) {
       const tl = new Mesh(lgeo, tailMat);
       tl.position.set(sx * def.width * 1.2, def.height * 0.28, -def.length / 2 - 0.04);
       g.add(tl);
+    }
+
+    // Front bumper
+    const bumpMat = new MeshLambertMaterial({ color: 0x1a1a1a });
+    const fbump = new Mesh(new BoxGeometry(def.width * 0.9, def.height * 0.14, 0.14), bumpMat);
+    fbump.position.set(0, def.height * 0.1, def.length / 2 + 0.07);
+    g.add(fbump);
+
+    // Rear bumper
+    const rbump = new Mesh(new BoxGeometry(def.width * 0.9, def.height * 0.14, 0.14), bumpMat);
+    rbump.position.set(0, def.height * 0.1, -def.length / 2 - 0.07);
+    g.add(rbump);
+
+    // Police siren bar on roof
+    if (def.name === 'Politsiya') {
+      const sirenBase = new Mesh(
+        new BoxGeometry(def.width * 0.5, 0.12, 0.3),
+        new MeshLambertMaterial({ color: 0x111111 }),
+      );
+      sirenBase.position.set(0, def.height * 0.55 + def.height * 0.5 + 0.06, def.length * 0.1);
+      g.add(sirenBase);
+      const blueMat = new MeshLambertMaterial({ color: 0x2255ff, emissive: 0x1133cc, emissiveIntensity: 0.9 });
+      const redMat  = new MeshLambertMaterial({ color: 0xff2222, emissive: 0xcc1111, emissiveIntensity: 0.9 });
+      for (const [sx, mat] of [[-0.11, blueMat], [0.11, redMat]] as [number, MeshLambertMaterial][]) {
+        const light = new Mesh(new BoxGeometry(0.14, 0.14, 0.26), mat);
+        light.position.set(sx, def.height * 0.55 + def.height * 0.5 + 0.13, def.length * 0.1);
+        g.add(light);
+      }
+    }
+
+    // Taxi roof sign
+    if (def.name === 'Taksi') {
+      const sign = new Mesh(
+        new BoxGeometry(0.3, 0.18, 0.5),
+        new MeshLambertMaterial({ color: 0xffee00, emissive: 0xddcc00, emissiveIntensity: 0.4 }),
+      );
+      sign.position.set(0, def.height * 0.55 + def.height * 0.5 + 0.09, 0);
+      g.add(sign);
     }
 
     return g;

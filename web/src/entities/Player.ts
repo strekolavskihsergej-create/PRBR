@@ -36,9 +36,14 @@ export class Player {
   private verticalVelocity = 0;
   private _tmpMove = new Vector3();
   private _tmpQ = new Quaternion();
+  private _leftLegPivot!: Group;
+  private _rightLegPivot!: Group;
+  private _leftArmPivot!: Group;
+  private _rightArmPivot!: Group;
+  private _walkCycle = 0;
+  private _moving = false;
 
   constructor(scene: Scene, physics: Physics) {
-
     this.mesh = this.buildMesh();
     scene.add(this.mesh);
 
@@ -59,30 +64,92 @@ export class Player {
   private buildMesh(): Group {
     const g = new Group();
 
-    // Body
-    const bodyMat = new MeshLambertMaterial({ color: 0x2244aa });
-    const bodyGeo = new BoxGeometry(0.6, 0.9, 0.3);
-    const body = new Mesh(bodyGeo, bodyMat);
-    body.position.y = 0.6;
-    body.castShadow = true;
-    g.add(body);
+    const mk = (w: number, h: number, d: number, color: number, shadow = false): Mesh => {
+      const m = new Mesh(new BoxGeometry(w, h, d), new MeshLambertMaterial({ color }));
+      if (shadow) m.castShadow = true;
+      return m;
+    };
+
+    const skinC  = 0xd4a574;
+    const shirtC = 0x2244aa;
+    const pantsC = 0x222244;
+    const shoeC  = 0x1a1208;
+    const hairC  = 0x2a1808;
+
+    // Hair
+    const hair = mk(0.32, 0.12, 0.30, hairC);
+    hair.position.set(0, 1.76, 0);
+    g.add(hair);
 
     // Head
-    const headMat = new MeshLambertMaterial({ color: 0xd4a574 });
-    const headGeo = new BoxGeometry(0.42, 0.42, 0.42);
-    const head = new Mesh(headGeo, headMat);
-    head.position.y = 1.2;
-    head.castShadow = true;
+    const head = mk(0.30, 0.32, 0.28, skinC, true);
+    head.position.set(0, 1.54, 0);
     g.add(head);
 
-    // Legs
-    const legMat = new MeshLambertMaterial({ color: 0x222244 });
-    const legGeo = new BoxGeometry(0.22, 0.6, 0.22);
+    // Ears
     for (const sx of [-0.17, 0.17]) {
-      const leg = new Mesh(legGeo, legMat);
-      leg.position.set(sx, 0.1, 0);
-      leg.castShadow = true;
-      g.add(leg);
+      const ear = mk(0.05, 0.10, 0.10, skinC);
+      ear.position.set(sx, 1.54, 0);
+      g.add(ear);
+    }
+
+    // Neck
+    const neck = mk(0.14, 0.12, 0.14, skinC);
+    neck.position.set(0, 1.32, 0);
+    g.add(neck);
+
+    // Torso
+    const torso = mk(0.50, 0.56, 0.24, shirtC, true);
+    torso.position.set(0, 1.02, 0);
+    g.add(torso);
+
+    // Belt
+    const belt = mk(0.52, 0.06, 0.26, 0x1a1008);
+    belt.position.set(0, 0.71, 0);
+    g.add(belt);
+
+    // Arms — pivot at shoulder level (y=1.26, offset ±0.32)
+    for (const [sx, isLeft] of [[-0.32, true], [0.32, false]] as [number, boolean][]) {
+      const pivot = new Group();
+      pivot.position.set(sx, 1.26, 0);
+      g.add(pivot);
+
+      const uarm = mk(0.14, 0.30, 0.14, shirtC);
+      uarm.position.set(0, -0.15, 0);
+      pivot.add(uarm);
+
+      const farm = mk(0.12, 0.26, 0.12, shirtC);
+      farm.position.set(0, -0.43, 0);
+      pivot.add(farm);
+
+      const hand = mk(0.12, 0.10, 0.10, skinC);
+      hand.position.set(0, -0.60, 0);
+      pivot.add(hand);
+
+      if (isLeft) this._leftArmPivot  = pivot;
+      else        this._rightArmPivot = pivot;
+    }
+
+    // Legs — pivot at hip level (y=0.68, offset ±0.13)
+    for (const [sx, isLeft] of [[-0.13, true], [0.13, false]] as [number, boolean][]) {
+      const pivot = new Group();
+      pivot.position.set(sx, 0.68, 0);
+      g.add(pivot);
+
+      const uleg = mk(0.18, 0.30, 0.20, pantsC, true);
+      uleg.position.set(0, -0.15, 0);
+      pivot.add(uleg);
+
+      const lleg = mk(0.16, 0.28, 0.18, pantsC, true);
+      lleg.position.set(0, -0.43, 0);
+      pivot.add(lleg);
+
+      const shoe = mk(0.18, 0.10, 0.28, shoeC);
+      shoe.position.set(0, -0.63, 0.03);
+      pivot.add(shoe);
+
+      if (isLeft) this._leftLegPivot  = pivot;
+      else        this._rightLegPivot = pivot;
     }
 
     return g;
@@ -95,9 +162,8 @@ export class Player {
     }
 
     this.updateMovement(dt, input);
-    this.updateMesh();
+    this.updateMesh(dt);
 
-    // Check enter vehicle
     if (input.justPressed('action')) {
       const nearest = this.nearestVehicle(vehicles);
       if (nearest && this.position.distanceTo(nearest.position) < VEHICLE_ENTER_DIST) {
@@ -109,10 +175,11 @@ export class Player {
   private updateMovement(dt: number, input: Input) {
     const { x: moveX, y: moveZ } = input.getMove();
     const sprint = input.isHeld('sprint');
-    const jump = input.justPressed('jump');
-    const speed = PLAYER_SPEED * (sprint ? PLAYER_SPRINT_MULT : 1);
+    const jump   = input.justPressed('jump');
+    const speed  = PLAYER_SPEED * (sprint ? PLAYER_SPRINT_MULT : 1);
 
-    // Gravity
+    this._moving = moveX !== 0 || moveZ !== 0;
+
     if (!this.onGround) {
       this.verticalVelocity += GRAVITY * dt;
     } else if (jump) {
@@ -122,10 +189,9 @@ export class Player {
       this.verticalVelocity = 0;
     }
 
-    // Move direction relative to camera yaw
     const camYaw = input.getCameraYaw();
-    const fwd = new Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
-    const right = new Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
+    const fwd   = new Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+    const right = new Vector3(-Math.cos(camYaw), 0,  Math.sin(camYaw));
 
     this._tmpMove.set(0, 0, 0);
     if (moveX !== 0 || moveZ !== 0) {
@@ -153,18 +219,31 @@ export class Player {
     });
 
     this.onGround = this.controller.computedGrounded();
-    if (this.onGround && this.verticalVelocity < 0) {
-      this.verticalVelocity = 0;
-    }
+    if (this.onGround && this.verticalVelocity < 0) this.verticalVelocity = 0;
 
     const t = this.body.translation();
     this.position.set(t.x, t.y, t.z);
   }
 
-  private updateMesh() {
+  private updateMesh(dt = 0) {
     this.mesh.position.copy(this.position);
     this._tmpQ.setFromAxisAngle(new Vector3(0, 1, 0), this.yaw);
     this.mesh.quaternion.copy(this._tmpQ);
+
+    if (this._moving) {
+      this._walkCycle += dt * 7;
+      const swing = Math.sin(this._walkCycle) * 0.4;
+      this._leftLegPivot.rotation.x  =  swing;
+      this._rightLegPivot.rotation.x = -swing;
+      this._leftArmPivot.rotation.x  = -swing * 0.5;
+      this._rightArmPivot.rotation.x =  swing * 0.5;
+    } else {
+      // Ease back to neutral
+      this._leftLegPivot.rotation.x  *= 0.75;
+      this._rightLegPivot.rotation.x *= 0.75;
+      this._leftArmPivot.rotation.x  *= 0.75;
+      this._rightArmPivot.rotation.x *= 0.75;
+    }
   }
 
   private syncWithVehicle() {
@@ -190,7 +269,6 @@ export class Player {
     this.mesh.visible = true;
     this.body.setEnabled(true);
 
-    // Eject player to the side
     const side = new Vector3(2, 0, 0).applyQuaternion(v.mesh.quaternion);
     const exit = v.position.clone().add(side);
     exit.y = v.position.y + 0.5;
@@ -204,10 +282,7 @@ export class Player {
     let nearestDist = VEHICLE_ENTER_DIST;
     for (const v of vehicles) {
       const d = v.position.distanceTo(this.position);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearest = v;
-      }
+      if (d < nearestDist) { nearestDist = d; nearest = v; }
     }
     return nearest;
   }
