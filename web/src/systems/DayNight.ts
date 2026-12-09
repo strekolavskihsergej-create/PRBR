@@ -1,4 +1,4 @@
-import { AmbientLight, Color, DirectionalLight, FogExp2, HemisphereLight, type Scene } from 'three';
+import { AmbientLight, Color, DirectionalLight, FogExp2, HemisphereLight, type Scene, Vector3 } from 'three';
 
 function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
 type RGB = [number, number, number];
@@ -28,16 +28,25 @@ const PHASES: Phase[] = [
 // Three r155+ dropped legacy lighting: the same intensity numbers are ~PI times dimmer than they used to be.
 const LIGHT_SCALE = Math.PI;
 
+const SHADOW_RANGE = 150; // half-size (m) of the shadow box around the player
+const SHADOW_DISTANCE = 300; // sun distance from the focus point
+const SHADOW_MAP = 2048;
+
 export class DayNight {
   timeOfDay = 0.35;
   private sun: DirectionalLight;
   private ambient: AmbientLight;
   private hemi: HemisphereLight;
-  private scene: Scene;
   private readonly DAY_LENGTH = 480;
+  private readonly focus = new Vector3();
+  private readonly sunDir = new Vector3();
+  private readonly axisX = new Vector3();
+  private readonly axisY = new Vector3();
+  private readonly fogColor = new Color();
+  private fog: FogExp2;
+  private bg = new Color();
 
   constructor(scene: Scene) {
-    this.scene = scene;
 
     this.ambient = new AmbientLight(0x445566, 0.5 * LIGHT_SCALE);
     scene.add(this.ambient);
@@ -47,23 +56,32 @@ export class DayNight {
 
     this.sun = new DirectionalLight(0xfff4e0, 1.4 * LIGHT_SCALE);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.width = 2048;
-    this.sun.shadow.mapSize.height = 2048;
+    this.sun.shadow.mapSize.width = SHADOW_MAP;
+    this.sun.shadow.mapSize.height = SHADOW_MAP;
+    // The shadow box follows the player (see followShadow): a small box keeps shadows sharp
+    // and means the shadow pass only draws the few chunks around the player.
     this.sun.shadow.camera.near = 10;
-    this.sun.shadow.camera.far = 1000;
-    this.sun.shadow.camera.left = -400;
-    this.sun.shadow.camera.right = 400;
-    this.sun.shadow.camera.top = 400;
-    this.sun.shadow.camera.bottom = -400;
-    this.sun.shadow.bias = -0.001;
+    this.sun.shadow.camera.far = 700;
+    this.sun.shadow.camera.left = -SHADOW_RANGE;
+    this.sun.shadow.camera.right = SHADOW_RANGE;
+    this.sun.shadow.camera.top = SHADOW_RANGE;
+    this.sun.shadow.camera.bottom = -SHADOW_RANGE;
+    this.sun.shadow.bias = -0.0015;
+    this.sun.shadow.normalBias = 0.05;
     scene.add(this.sun);
     scene.add(this.sun.target);
+
+    this.fog = new FogExp2(0xffffff, 0.001);
+    scene.fog = this.fog;
+    scene.background = this.bg;
 
     this.applyLighting();
   }
 
-  update(dt: number): void {
+  /** @param focus world point (usually the player) the shadow box is centred on. */
+  update(dt: number, focus?: Vector3): void {
     this.timeOfDay = (this.timeOfDay + dt / this.DAY_LENGTH) % 1;
+    if (focus) this.focus.copy(focus);
     this.applyLighting();
   }
 
@@ -108,14 +126,37 @@ export class DayNight {
 
     const fc = lerpRGB(prev.fogRGB, next.fogRGB, f);
     const fd = lerp(prev.fogDensity, next.fogDensity, f);
-    const fogColor = new Color(fc[0], fc[1], fc[2]);
-    this.scene.fog = new FogExp2(fogColor.getHex(), fd);
-    this.scene.background = new Color(fc[0] * 0.72, fc[1] * 0.80, fc[2] * 0.90);
+    this.fogColor.setRGB(fc[0], fc[1], fc[2]);
+    this.fog.color.copy(this.fogColor);
+    this.fog.density = fd;
+    this.bg.setRGB(fc[0] * 0.72, fc[1] * 0.80, fc[2] * 0.90);
 
     const sunAngle = (t - 0.25) * Math.PI * 2;
     const sunH = Math.max(5, Math.sin((t - 0.25) * Math.PI) * 500);
-    this.sun.position.set(Math.sin(sunAngle) * 400, sunH, Math.cos(sunAngle) * 300);
-    this.sun.target.position.set(0, 0, 0);
+    this.sunDir.set(Math.sin(sunAngle) * 400, sunH, Math.cos(sunAngle) * 300).normalize();
+    this.followShadow();
+  }
+
+  /**
+   * Centres the shadow box on the focus point, snapped to whole shadow-map texels in light
+   * space so shadow edges don't crawl while the player moves.
+   */
+  private followShadow(): void {
+    const dir = this.sunDir;
+    const x = this.axisX.set(0, 1, 0).cross(dir).normalize();
+    const y = this.axisY.copy(dir).cross(x);
+    const texel = (SHADOW_RANGE * 2) / SHADOW_MAP;
+
+    const f = this.focus;
+    const sx = Math.round(f.dot(x) / texel) * texel;
+    const sy = Math.round(f.dot(y) / texel) * texel;
+    const sz = f.dot(dir);
+
+    const tx = x.x * sx + y.x * sy + dir.x * sz;
+    const ty = x.y * sx + y.y * sy + dir.y * sz;
+    const tz = x.z * sx + y.z * sy + dir.z * sz;
+    this.sun.target.position.set(tx, ty, tz);
+    this.sun.position.set(tx + dir.x * SHADOW_DISTANCE, ty + dir.y * SHADOW_DISTANCE, tz + dir.z * SHADOW_DISTANCE);
     this.sun.target.updateWorldMatrix(false, false);
   }
 }

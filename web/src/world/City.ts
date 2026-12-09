@@ -9,6 +9,7 @@ import {
   Vector3,
 } from 'three';
 import { Physics } from '../physics/Physics';
+import { StaticBatch } from './StaticBatch';
 import { BLOCK_SIZE, ROAD_WIDTH, SIDEWALK_WIDTH, WORLD_SIZE } from '../constants';
 
 type BlockType = 'residential' | 'industrial' | 'downtown' | 'park' | 'market';
@@ -47,10 +48,22 @@ function pickColor(arr: number[], seed: number): number {
   return arr[Math.floor(rand(seed, 0, arr.length))];
 }
 
+// Shared unit templates; StaticBatch scales/rotates copies of them into merged chunk buffers.
+const UNIT_BOX = new BoxGeometry(1, 1, 1);
+const WINDOW_QUAD = new PlaneGeometry(0.8, 1.0); // faces +Z
+const TRUNK = new CylinderGeometry(0.2, 0.3, 1, 6);
+const CONE = new CylinderGeometry(0, 1, 1, 7);
+const LAMP_POST = new CylinderGeometry(0.08, 0.08, 1, 5);
+
+const CHUNK = 100;
+const WINDOW_LIT = 0xffff88;
+const WINDOW_DARK = 0x2244aa;
+
 export class City {
   private scene: Scene;
   private physics: Physics;
   private group = new Group();
+  private batch!: StaticBatch;
   private buildings: BuildingSpec[] = [];
   private counter = 0;
 
@@ -61,12 +74,23 @@ export class City {
 
   async build() {
     this.scene.add(this.group);
+    this.batch = new StaticBatch(this.group, CHUNK, -WORLD_SIZE / 2, {
+      solid: new MeshLambertMaterial({ vertexColors: true }),
+      flat: new MeshLambertMaterial({ vertexColors: true }),
+      lamp: new MeshLambertMaterial({ vertexColors: true, emissive: 0xffffaa }),
+    });
+
     this.buildGround();
     this.buildRoads();
     this.buildBlocks();
     this.buildProps();
     this.addPhysicsGround();
-    console.log('[City] Built', this.buildings.length, 'buildings');
+
+    const stats = this.batch.finalize();
+    console.log(
+      '[City] Built', this.buildings.length, 'buildings into', stats.meshes, 'meshes,',
+      stats.triangles, 'triangles',
+    );
   }
 
   private buildGround() {
@@ -82,70 +106,62 @@ export class City {
     this.physics.createStaticBox(0, -0.5, 0, WORLD_SIZE, 0.5, WORLD_SIZE);
   }
 
+  /** A long strip is cut into chunk-sized pieces so culling can discard the far ones. */
+  private strip(
+    alongX: boolean, fixed: number, thickness: number, height: number, y: number, color: number,
+  ) {
+    const half = WORLD_SIZE / 2;
+    const pieces = Math.ceil(WORLD_SIZE / CHUNK);
+    for (let i = 0; i < pieces; i++) {
+      const c = -half + (i + 0.5) * CHUNK;
+      if (alongX) this.batch.add('flat', UNIT_BOX, c, y, fixed, CHUNK, height, thickness, 0, color);
+      else this.batch.add('flat', UNIT_BOX, fixed, y, c, thickness, height, CHUNK, 0, color);
+    }
+  }
+
   private buildRoads() {
     const half = WORLD_SIZE / 2;
-    const roadMat = new MeshLambertMaterial({ color: PALETTE.road });
-    const sideMat = new MeshLambertMaterial({ color: PALETTE.sidewalk });
-    const lineMat = new MeshLambertMaterial({ color: PALETTE.road_line });
-
     const cell = BLOCK_SIZE + ROAD_WIDTH;
     const cols = Math.floor(WORLD_SIZE / cell);
     const rows = Math.floor(WORLD_SIZE / cell);
+    const swOffset = ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2;
 
     for (let r = 0; r <= rows; r++) {
       const z = -half + r * cell;
-      const roadGeo = new BoxGeometry(WORLD_SIZE, 0.08, ROAD_WIDTH);
-      const road = new Mesh(roadGeo, roadMat);
-      road.position.set(0, 0.04, z);
-      road.receiveShadow = true;
-      this.group.add(road);
+      this.strip(true, z, ROAD_WIDTH, 0.08, 0.04, PALETTE.road);
 
       // Center dashed line
       for (let i = 0; i < 20; i++) {
-        const lineGeo = new BoxGeometry(4, 0.09, 0.3);
-        const line = new Mesh(lineGeo, lineMat);
-        line.position.set(-half + i * (WORLD_SIZE / 20) + WORLD_SIZE / 40, 0.05, z);
-        this.group.add(line);
+        const lx = -half + i * (WORLD_SIZE / 20) + WORLD_SIZE / 40;
+        this.batch.add('flat', UNIT_BOX, lx, 0.05, z, 4, 0.09, 0.3, 0, PALETTE.road_line);
       }
     }
 
     for (let c = 0; c <= cols; c++) {
-      const x = -half + c * cell;
-      const roadGeo = new BoxGeometry(ROAD_WIDTH, 0.08, WORLD_SIZE);
-      const road = new Mesh(roadGeo, roadMat);
-      road.position.set(x, 0.04, 0);
-      road.receiveShadow = true;
-      this.group.add(road);
+      this.strip(false, -half + c * cell, ROAD_WIDTH, 0.08, 0.04, PALETTE.road);
     }
 
     // Sidewalks
     for (let r = 0; r <= rows; r++) {
       const z = -half + r * cell;
       for (const side of [-1, 1]) {
-        const sw = new BoxGeometry(WORLD_SIZE, 0.12, SIDEWALK_WIDTH);
-        const swm = new Mesh(sw, sideMat);
-        swm.position.set(0, 0.06, z + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2));
-        this.group.add(swm);
+        this.strip(true, z + side * swOffset, SIDEWALK_WIDTH, 0.12, 0.06, PALETTE.sidewalk);
       }
     }
     for (let c = 0; c <= cols; c++) {
       const x = -half + c * cell;
       for (const side of [-1, 1]) {
-        const sw = new BoxGeometry(SIDEWALK_WIDTH, 0.12, WORLD_SIZE);
-        const swm = new Mesh(sw, sideMat);
-        swm.position.set(x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2), 0.06, 0);
-        this.group.add(swm);
+        this.strip(false, x + side * swOffset, SIDEWALK_WIDTH, 0.12, 0.06, PALETTE.sidewalk);
       }
     }
 
     // Physics for roads (ground level)
-    const cell2 = BLOCK_SIZE + ROAD_WIDTH;
     for (let r = 0; r <= rows; r++) {
-      const z = -half + r * cell2;
+      const z = -half + r * cell;
       this.physics.createStaticBox(0, 0.04, z, WORLD_SIZE / 2, 0.04, ROAD_WIDTH / 2);
     }
     for (let c = 0; c <= cols; c++) {
-      const x = -half + c * cell2;
+      const x = -half + c * cell;
       this.physics.createStaticBox(x, 0.04, 0, ROAD_WIDTH / 2, 0.04, WORLD_SIZE / 2);
     }
   }
@@ -232,23 +248,12 @@ export class City {
   }
 
   private addBuilding(x: number, z: number, w: number, d: number, h: number, color: number, seed: number) {
-    const mat = new MeshLambertMaterial({ color });
-    const geo = new BoxGeometry(w, h, d);
-    const mesh = new Mesh(geo, mat);
-    mesh.position.set(x, h / 2, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
+    this.batch.add('solid', UNIT_BOX, x, h / 2, z, w, h, d, 0, color);
 
     // Roof
     const roofColor = pickColor(PALETTE.roof, seed + 100);
-    const roofMat = new MeshLambertMaterial({ color: roofColor });
-    const roofGeo = new BoxGeometry(w + 0.4, 0.5, d + 0.4);
-    const roof = new Mesh(roofGeo, roofMat);
-    roof.position.set(x, h + 0.25, z);
-    this.group.add(roof);
+    this.batch.add('solid', UNIT_BOX, x, h + 0.25, z, w + 0.4, 0.5, d + 0.4, 0, roofColor);
 
-    // Windows
     this.addWindows(x, z, w, d, h, seed);
 
     // Physics
@@ -262,11 +267,10 @@ export class City {
     const floors = Math.floor(h / 3);
     const colsX = Math.floor(w / 2.5);
     const colsZ = Math.floor(d / 2.5);
-
-    const winMat = new MeshLambertMaterial({
-      color: rand(seed, 0, 1) > 0.3 ? 0xffff88 : 0x2244aa,
-    });
-    const winGeo = new BoxGeometry(0.8, 1.0, 0.1);
+    const color = rand(seed, 0, 1) > 0.3 ? WINDOW_LIT : WINDOW_DARK;
+    // Flat quads on the outer face instead of 0.1m boxes: same look, 6x fewer triangles.
+    // Receive-only ('flat'): windows are paper-thin, so they never need to cast shadows.
+    const off = 0.1;
 
     for (let f = 0; f < floors; f++) {
       const wy = (f + 0.5) * (h / floors) + 0.5;
@@ -276,35 +280,24 @@ export class City {
         const wx = bx + (-w / 2 + (col + 0.5) * (w / colsX));
         const wseed = seed + f * 100 + col;
         if (rand(wseed, 0, 1) > 0.1) {
-          for (const side of [1, -1]) {
-            const win = new Mesh(winGeo, winMat);
-            win.position.set(wx, wy, bz + side * (d / 2 + 0.05));
-            this.group.add(win);
-          }
+          this.batch.add('flat', WINDOW_QUAD, wx, wy, bz + d / 2 + off, 1, 1, 1, 0, color);
+          this.batch.add('flat', WINDOW_QUAD, wx, wy, bz - d / 2 - off, 1, 1, 1, Math.PI, color);
         }
       }
       // Sides
-      const winGeoSide = new BoxGeometry(0.1, 1.0, 0.8);
       for (let col = 0; col < colsZ; col++) {
         const wz = bz + (-d / 2 + (col + 0.5) * (d / colsZ));
         const wseed = seed + f * 100 + colsX + col;
         if (rand(wseed, 0, 1) > 0.1) {
-          for (const side of [1, -1]) {
-            const win = new Mesh(winGeoSide, winMat);
-            win.position.set(bx + side * (w / 2 + 0.05), wy, wz);
-            this.group.add(win);
-          }
+          this.batch.add('flat', WINDOW_QUAD, bx + w / 2 + off, wy, wz, 1, 1, 1, Math.PI / 2, color);
+          this.batch.add('flat', WINDOW_QUAD, bx - w / 2 - off, wy, wz, 1, 1, 1, -Math.PI / 2, color);
         }
       }
     }
   }
 
   private buildPark(cx: number, cz: number, seed: number) {
-    const parkMat = new MeshLambertMaterial({ color: PALETTE.park });
-    const parkGeo = new BoxGeometry(BLOCK_SIZE - 2, 0.15, BLOCK_SIZE - 2);
-    const park = new Mesh(parkGeo, parkMat);
-    park.position.set(cx, 0.075, cz);
-    this.group.add(park);
+    this.batch.add('flat', UNIT_BOX, cx, 0.075, cz, BLOCK_SIZE - 2, 0.15, BLOCK_SIZE - 2, 0, PALETTE.park);
 
     // Trees
     const treeCount = randInt(seed, 8, 20);
@@ -320,24 +313,9 @@ export class City {
     const h = rand(seed, 3, 7);
     const r = rand(seed + 1, 0.8, 1.6);
 
-    const trunkMat = new MeshLambertMaterial({ color: PALETTE.trunk });
-    const trunkGeo = new CylinderGeometry(0.2, 0.3, h, 6);
-    const trunk = new Mesh(trunkGeo, trunkMat);
-    trunk.position.set(x, h / 2, z);
-    this.group.add(trunk);
-
-    const leafMat = new MeshLambertMaterial({ color: PALETTE.tree });
-    const leafGeo = new CylinderGeometry(0, r * 1.4, r * 2, 7);
-    const leaf = new Mesh(leafGeo, leafMat);
-    leaf.position.set(x, h + r * 0.6, z);
-    this.group.add(leaf);
-
-    const leaf2 = new Mesh(
-      new CylinderGeometry(0, r, r * 1.6, 7),
-      leafMat,
-    );
-    leaf2.position.set(x, h + r * 1.5, z);
-    this.group.add(leaf2);
+    this.batch.add('solid', TRUNK, x, h / 2, z, 1, h, 1, 0, PALETTE.trunk);
+    this.batch.add('solid', CONE, x, h + r * 0.6, z, r * 1.4, r * 2, r * 1.4, 0, PALETTE.tree);
+    this.batch.add('solid', CONE, x, h + r * 1.5, z, r, r * 1.6, r, 0, PALETTE.tree);
   }
 
   private buildProps() {
@@ -359,16 +337,8 @@ export class City {
   }
 
   private addLamp(x: number, z: number) {
-    const postMat = new MeshLambertMaterial({ color: 0x444444 });
-    const postGeo = new CylinderGeometry(0.08, 0.08, 5, 5);
-    const post = new Mesh(postGeo, postMat);
-    post.position.set(x, 2.5, z);
-    this.group.add(post);
-
-    const headGeo = new BoxGeometry(0.6, 0.3, 0.6);
-    const head = new Mesh(headGeo, new MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffffaa }));
-    head.position.set(x, 5.15, z);
-    this.group.add(head);
+    this.batch.add('solid', LAMP_POST, x, 2.5, z, 1, 5, 1, 0, 0x444444);
+    this.batch.add('lamp', UNIT_BOX, x, 5.15, z, 0.6, 0.3, 0.6, 0, 0xffffcc);
   }
 
   getSpawnPoint(index = 0): Vector3 {

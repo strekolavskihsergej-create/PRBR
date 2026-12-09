@@ -227,7 +227,7 @@ export class Game {
     this.physics.step(dt);
 
     // Systems
-    this.dayNight.update(dt);
+    this.dayNight.update(dt, this.player.position);
     this.wanted.update(dt);
     this.player.update(dt, this.input, this.traffic.getVehicles());
     this.cameraSystem.update(dt);
