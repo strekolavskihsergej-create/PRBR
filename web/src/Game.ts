@@ -22,6 +22,8 @@ import { WeaponSystem } from './systems/WeaponSystem';
 import { Shops } from './systems/Shops';
 import { Input } from './input/Input';
 import { HUD } from './ui/HUD';
+import { preloadModels } from './assets/Models';
+import { CAR_MODELS } from './entities/Vehicle';
 import { Physics } from './physics/Physics';
 import type { Profile } from './protocol';
 import { clearSession, loadSession, saveSession } from './session';
@@ -109,7 +111,8 @@ export class Game {
     // Camera
     this.cameraSystem = new Camera(this.camera, this.player, this.input);
 
-    // Traffic
+    // Traffic (car models must be in memory before the first car spawns)
+    await preloadModels(CAR_MODELS);
     this.traffic = new Traffic(this.scene, this.physics);
 
     // Jobs

@@ -95,6 +95,7 @@ export class Traffic {
       v.mesh.position.set(t.x, t.y - v.def.height / 2, t.z);
       const qr = body.rotation();
       v.mesh.quaternion.set(qr.x, qr.y, qr.z, qr.w);
+      v.animateWheels(dt, agent.speed);
     }
   }
 

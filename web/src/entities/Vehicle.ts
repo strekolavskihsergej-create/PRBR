@@ -1,13 +1,16 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
+  Box3,
   BoxGeometry,
   CylinderGeometry,
   Group,
   Mesh,
   MeshLambertMaterial,
+  type Object3D,
   Scene,
   Vector3,
 } from 'three';
+import { cloneModel } from '../assets/Models';
 import { Physics } from '../physics/Physics';
 import {
   VEHICLE_ACCELERATION,
@@ -21,6 +24,8 @@ import type { Player } from './Player';
 
 export interface VehicleDef {
   name: string;
+  /** GLB under public/models; the box fallback is used when it isn't loaded. */
+  model: string;
   color: number;
   length: number;
   width: number;
@@ -29,14 +34,28 @@ export interface VehicleDef {
   maxSpeed: number;
 }
 
+/** Uniform scale applied to the Kenney car models (they are ~1.5 m wide, ~2.7 m long at scale 1). */
+const MODEL_SCALE = 1.4;
+const WHEEL_RADIUS = 0.3;
+
+export const CAR_MODELS = [
+  'cars/sedan.glb',
+  'cars/sedan-sports.glb',
+  'cars/suv.glb',
+  'cars/van.glb',
+  'cars/truck.glb',
+  'cars/police.glb',
+  'cars/taxi.glb',
+];
+
 const VEHICLE_DEFS: VehicleDef[] = [
-  { name: 'Lada', color: 0xcc3333, length: 4.0, width: 1.8, height: 1.4, mass: 1200, maxSpeed: VEHICLE_MAX_SPEED },
-  { name: 'Volga', color: 0x2244aa, length: 4.6, width: 1.9, height: 1.5, mass: 1500, maxSpeed: VEHICLE_MAX_SPEED * 0.9 },
-  { name: 'Niva', color: 0x44aa44, length: 3.8, width: 1.75, height: 1.65, mass: 1400, maxSpeed: VEHICLE_MAX_SPEED * 0.95 },
-  { name: 'Gazelle', color: 0xddaa22, length: 5.5, width: 2.0, height: 2.2, mass: 2200, maxSpeed: VEHICLE_MAX_SPEED * 0.7 },
-  { name: 'UAZ', color: 0x557733, length: 4.2, width: 1.9, height: 1.9, mass: 1800, maxSpeed: VEHICLE_MAX_SPEED * 0.85 },
-  { name: 'Politsiya', color: 0xffffff, length: 4.3, width: 1.85, height: 1.45, mass: 1300, maxSpeed: VEHICLE_MAX_SPEED * 1.2 },
-  { name: 'Taksi', color: 0xffcc00, length: 4.2, width: 1.8, height: 1.45, mass: 1250, maxSpeed: VEHICLE_MAX_SPEED },
+  { name: 'Lada', model: 'cars/sedan.glb', color: 0xcc3333, length: 4.0, width: 1.8, height: 1.4, mass: 1200, maxSpeed: VEHICLE_MAX_SPEED },
+  { name: 'Volga', model: 'cars/sedan-sports.glb', color: 0x2244aa, length: 4.6, width: 1.9, height: 1.5, mass: 1500, maxSpeed: VEHICLE_MAX_SPEED * 0.9 },
+  { name: 'Niva', model: 'cars/suv.glb', color: 0x44aa44, length: 3.8, width: 1.75, height: 1.65, mass: 1400, maxSpeed: VEHICLE_MAX_SPEED * 0.95 },
+  { name: 'Gazelle', model: 'cars/van.glb', color: 0xddaa22, length: 5.5, width: 2.0, height: 2.2, mass: 2200, maxSpeed: VEHICLE_MAX_SPEED * 0.7 },
+  { name: 'UAZ', model: 'cars/truck.glb', color: 0x557733, length: 4.2, width: 1.9, height: 1.9, mass: 1800, maxSpeed: VEHICLE_MAX_SPEED * 0.85 },
+  { name: 'Politsiya', model: 'cars/police.glb', color: 0xffffff, length: 4.3, width: 1.85, height: 1.45, mass: 1300, maxSpeed: VEHICLE_MAX_SPEED * 1.2 },
+  { name: 'Taksi', model: 'cars/taxi.glb', color: 0xffcc00, length: 4.2, width: 1.8, height: 1.45, mass: 1250, maxSpeed: VEHICLE_MAX_SPEED },
 ];
 
 export function getRandomVehicleDef(seed: number): VehicleDef {
@@ -58,6 +77,8 @@ export class Vehicle {
   private steerAngle = 0;
   private _fwd = new Vector3();
   private _vel = new Vector3();
+  private wheels: { node: Object3D; front: boolean }[] = [];
+  private wheelSpin = 0;
 
   constructor(
     id: string,
@@ -72,7 +93,9 @@ export class Vehicle {
     this.physics = physics;
     this.def = def;
 
-    this.mesh = this.buildMesh(def);
+    this.def = def;
+    this.mesh = this.buildModelMesh(def) ?? this.buildMesh(def);
+    def = this.def; // the model fixes the real collision size
     this.mesh.rotation.y = yaw;
     scene.add(this.mesh);
 
@@ -84,6 +107,48 @@ export class Vehicle {
     this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
 
     this.position.set(x, y, z);
+  }
+
+  /**
+   * Builds the car from its GLB. The Kenney models face +Z; this game drives toward -Z at yaw 0,
+   * so the model is turned around. The collision box is taken from the model's real size.
+   */
+  private buildModelMesh(def: VehicleDef): Group | null {
+    const model = cloneModel(def.model);
+    if (!model) return null;
+
+    const g = new Group();
+    model.rotation.y = Math.PI;
+    model.scale.setScalar(MODEL_SCALE);
+    g.add(model);
+    g.updateMatrixWorld(true);
+
+    const box = new Box3().setFromObject(model);
+    const size = box.getSize(new Vector3());
+    const center = box.getCenter(new Vector3());
+    model.position.set(-center.x, -box.min.y, -center.z);
+
+    model.traverse((o) => {
+      if (o instanceof Mesh) o.castShadow = true;
+      if (o.name.startsWith('wheel')) {
+        o.rotation.order = 'YXZ'; // steer around Y, then spin around X
+        this.wheels.push({ node: o, front: o.name.includes('front') });
+      }
+    });
+
+    this.def = { ...def, width: size.x, height: size.y, length: size.z };
+    return g;
+  }
+
+  /** Rolls the wheels with the car's speed and turns the front pair with the steering. */
+  animateWheels(dt: number, speed: number, steer = 0) {
+    if (!this.wheels.length) return;
+    this.wheelSpin += (speed * dt) / (WHEEL_RADIUS * MODEL_SCALE);
+    this.wheelSpin %= Math.PI * 2;
+    for (const w of this.wheels) {
+      w.node.rotation.x = this.wheelSpin;
+      if (w.front) w.node.rotation.y = -steer;
+    }
   }
 
   private buildMesh(def: VehicleDef): Group {
@@ -212,6 +277,7 @@ export class Vehicle {
     this.position.set(t.x, t.y, t.z);
     this.mesh.position.set(t.x, t.y - this.def.height / 2, t.z);
     this.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+    this.animateWheels(dt, this.speed, this.steerAngle);
   }
 
   private applyInput(dt: number, input: Input) {
