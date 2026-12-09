@@ -1,0 +1,144 @@
+const { spawn } = require('child_process');
+const { io } = require('socket.io-client');
+const assert = require('assert');
+const path = require('path');
+const SERVER_DIR = path.join(__dirname, '..');
+
+const PORT = 3111;
+const URL = `http://localhost:${PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let passed = 0;
+const ok = (name, cond, extra) => {
+  if (!cond) { console.error('FAIL:', name, extra ?? ''); process.exitCode = 1; throw new Error('fail ' + name); }
+  passed++; console.log('ok  -', name);
+};
+
+function connect() {
+  return new Promise((resolve, reject) => {
+    const s = io(URL, { transports: ['websocket'], reconnection: false });
+    s.once('connect', () => resolve(s));
+    s.once('connect_error', reject);
+  });
+}
+const ack = (s, ev, data) => new Promise((res) => s.emit(ev, data, res));
+const once = (s, ev, ms = 1500) => new Promise((res) => {
+  const t = setTimeout(() => res(null), ms);
+  s.once(ev, (d) => { clearTimeout(t); res(d); });
+});
+
+(async () => {
+  const srv = spawn('node', ['-r', path.join(__dirname, 'stub-db.js'), 'index.js'], { cwd: SERVER_DIR, env: { ...process.env, PORT: String(PORT), SEED_LEGACY: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  srv.stdout.on('data', (d) => process.stdout.write('[srv] ' + d));
+  srv.stderr.on('data', (d) => process.stderr.write('[srv-err] ' + d));
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { const h = await (await fetch(URL + '/health')).json(); if (h.db === 'connected') break; } catch {}
+      await sleep(200);
+    }
+
+
+    const a = await connect();
+    let r = await ack(a, 'auth', { mode: 'register', username: 'Alpha1', password: 'x' });
+    ok('short password rejected', !r.ok && r.code === 'invalid_password', r);
+    r = await ack(a, 'auth', { mode: 'register', username: 'ab', password: 'secret1' });
+    ok('bad username rejected', !r.ok && r.code === 'invalid_username', r);
+    r = await ack(a, 'auth', { mode: 'register', username: 'Alpha1', password: 'secret1' });
+    ok('register ok', r.ok && r.token && r.profile.money === 5000 && r.profile.position === null, r);
+    const tokenA = r.token;
+
+    const dup = await connect();
+    r = await ack(dup, 'auth', { mode: 'register', username: 'alpha1', password: 'secret1' });
+    ok('case-insensitive duplicate rejected', !r.ok && r.code === 'username_taken', r);
+    r = await ack(dup, 'auth', { mode: 'login', username: 'Alpha1', password: 'wrongpw' });
+    ok('wrong password rejected', !r.ok && r.code === 'invalid_credentials', r);
+    r = await ack(dup, 'auth', { mode: 'token', username: 'Alpha1', token: 'nope' });
+    ok('bad token rejected', !r.ok && r.code === 'invalid_token', r);
+    dup.close();
+
+    // legacy claim
+    const l = await connect();
+    r = await ack(l, 'auth', { mode: 'register', username: 'Legacy1', password: 'secret1' });
+    ok('legacy account claimed with kept data', r.ok && r.profile.money === 1000, r);
+    const l2 = await connect();
+    r = await ack(l2, 'auth', { mode: 'register', username: 'Legacy1', password: 'other11' });
+    ok('claimed account cannot be claimed again', !r.ok && r.code === 'username_taken', r);
+    l.close(); l2.close();
+
+    // chat: global + local + commands + rate limit
+    const b = await connect();
+    r = await ack(b, 'auth', { mode: 'register', username: 'Beta2', password: 'secret2' });
+    ok('second player registered', r.ok, r);
+    a.emit('player_move', { position: { x: 0, y: 1, z: 0 }, yaw: 1 });
+    b.emit('player_move', { position: { x: 500, y: 1, z: 500 }, yaw: 0 });
+    await sleep(150);
+
+    let p = once(b, 'chat_message');
+    a.emit('chat', { channel: 'global', text: '  Привет   всем  ' });
+    let m = await p;
+    ok('global chat delivered + normalized', m && m.channel === 'global' && m.from === 'Alpha1' && m.text === 'Привет всем', m);
+
+    p = once(b, 'chat_message', 500);
+    a.emit('chat', { channel: 'local', text: 'слышно?' });
+    m = await p;
+    ok('local chat NOT delivered to far player', m === null, m);
+
+    b.emit('player_move', { position: { x: 10, y: 1, z: 10 }, yaw: 0 });
+    await sleep(150);
+    p = once(b, 'chat_message');
+    a.emit('chat', { channel: 'global', text: '/me кивает' });
+    m = await p;
+    ok('/me is a local-channel message to nearby player', m && m.channel === 'me' && m.text === 'кивает', m);
+
+    p = once(a, 'error_message');
+    a.emit('chat', { text: '/hack something' });
+    m = await p;
+    ok('unknown command rejected', m && m.code === 'chat_command', m);
+
+    let limited = null;
+    a.on('error_message', (e) => { if (e.code === 'chat_rate') limited = e; });
+    for (let i = 0; i < 8; i++) a.emit('chat', { channel: 'global', text: 'spam ' + i });
+    await sleep(300);
+    ok('chat rate limit kicks in', limited !== null);
+
+    // persistence
+    a.emit('player_move', { position: { x: 42, y: 1.5, z: -17 }, yaw: 0 });
+    a.emit('save_state', { money: 7777, health: 80, armor: 10, weapons: { pistol: 9, uzi: 0 }, currentWeapon: 'pistol', position: { x: 42, y: 1.5, z: -17 } });
+    await sleep(200);
+    a.emit('save_state', { money: -5, health: 80, armor: 10, weapons: { pistol: 9, uzi: 0 }, currentWeapon: 'pistol', position: { x: 1, y: 1, z: 1 } });
+    a.emit('save_state', { money: 9e12, health: 80, armor: 10, weapons: { pistol: 9, uzi: 0 }, currentWeapon: 'pistol', position: { x: 1, y: 1, z: 1 } });
+    await sleep(200);
+
+    // second device logs in -> first is kicked, progress preserved
+    const kicked = once(a, 'kicked', 3000);
+    const a2 = await connect();
+    r = await ack(a2, 'auth', { mode: 'token', username: 'Alpha1', token: tokenA });
+    ok('token login ok', r.ok, r);
+    ok('invalid saves ignored, valid save persisted', r.profile.money === 7777 && r.profile.health === 80 && r.profile.armor === 10 && r.profile.weapons.pistol === 9 && r.profile.currentWeapon === 'pistol', r.profile);
+    ok('position persisted', r.profile.position && r.profile.position.x === 42 && r.profile.position.z === -17, r.profile.position);
+    ok('old session kicked', (await kicked) !== null);
+
+    const a3 = await connect();
+    r = await ack(a3, 'auth', { mode: 'login', username: 'ALPHA1', password: 'secret1' });
+    ok('login is case-insensitive and ok', r.ok && r.token && r.token !== tokenA, r);
+    r = await ack(a3, 'auth', { mode: 'token', username: 'Alpha1', token: r.token });
+    ok('re-auth on an authed socket is refused', !r.ok, r);
+
+    // login brute force limiter (same IP)
+    let blocked = false;
+    for (let i = 0; i < 14; i++) {
+      const s = await connect();
+      const res = await ack(s, 'auth', { mode: 'login', username: 'Beta2', password: 'bad' + i });
+      if (res.code === 'rate_limited') blocked = true;
+      s.close();
+    }
+    ok('brute-force limiter blocks after repeated failures', blocked);
+
+    console.log(`\nALL ${passed} CHECKS PASSED`);
+  } catch (e) {
+    console.error('E2E error:', e.message);
+    process.exitCode = 1;
+  } finally {
+    srv.kill();
+    process.exit(process.exitCode || 0);
+  }
+})();

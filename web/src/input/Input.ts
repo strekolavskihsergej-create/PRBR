@@ -10,6 +10,11 @@ interface JoyState {
 
 type ActionKey = 'jump' | 'sprint' | 'action' | 'brake' | 'attack';
 
+function isTypingTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
 export class Input {
   private move: JoyState = { x: 0, y: 0 };
   private cameraYaw = 0;
@@ -114,6 +119,7 @@ export class Input {
 
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      if (isTypingTarget(e.target)) return;
       const m = keyMap[e.code];
       if (!m) return;
       heldKeys.add(e.code);
@@ -135,9 +141,10 @@ export class Input {
         this.cameraYaw -= e.movementX * 0.003;
       }
     });
-    document.addEventListener('click', () => {
+    document.addEventListener('click', (e) => {
       const canvas = document.getElementById('game');
-      canvas?.requestPointerLock();
+      // Only lock the pointer when the click lands on the scene itself, never on HUD/inputs.
+      if (canvas && e.target === canvas) canvas.requestPointerLock();
     });
   }
 

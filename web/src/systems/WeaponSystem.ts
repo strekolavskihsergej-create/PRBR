@@ -1,5 +1,6 @@
 import { type PerspectiveCamera, Raycaster, Vector2 } from 'three';
 import type { NPCSystem } from './NPC';
+import type { WeaponAmmo } from '../protocol';
 
 export type WeaponType = 'fist' | 'pistol' | 'uzi';
 
@@ -35,6 +36,16 @@ export class WeaponSystem {
   }
 
   switchTo(type: WeaponType): void { this.current = type; }
+
+  snapshot(): { weapons: WeaponAmmo; currentWeapon: WeaponType } {
+    return { weapons: { pistol: this.ammo.pistol, uzi: this.ammo.uzi }, currentWeapon: this.current };
+  }
+
+  restore(weapons: WeaponAmmo, current: WeaponType): void {
+    this.ammo.pistol = weapons.pistol;
+    this.ammo.uzi = weapons.uzi;
+    this.current = current !== 'fist' && this.ammo[current] <= 0 ? 'fist' : current;
+  }
 
   reload(): void {
     if (this.isReloading || this.current === 'fist') return;

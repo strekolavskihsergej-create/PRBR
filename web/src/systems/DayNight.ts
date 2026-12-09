@@ -25,6 +25,9 @@ const PHASES: Phase[] = [
   { t: 1.00, sunRGB: [0.05,0.05,0.18], sunInt: 0.05, ambInt: 0.12, fogRGB: [0.01,0.01,0.06],  fogDensity: 0.0020 },
 ];
 
+// Three r155+ dropped legacy lighting: the same intensity numbers are ~PI times dimmer than they used to be.
+const LIGHT_SCALE = Math.PI;
+
 export class DayNight {
   timeOfDay = 0.35;
   private sun: DirectionalLight;
@@ -36,13 +39,13 @@ export class DayNight {
   constructor(scene: Scene) {
     this.scene = scene;
 
-    this.ambient = new AmbientLight(0x334455, 0.5);
+    this.ambient = new AmbientLight(0x445566, 0.5 * LIGHT_SCALE);
     scene.add(this.ambient);
 
-    this.hemi = new HemisphereLight(0x6688cc, 0x334422, 0.4);
+    this.hemi = new HemisphereLight(0x6688cc, 0x334422, 0.4 * LIGHT_SCALE);
     scene.add(this.hemi);
 
-    this.sun = new DirectionalLight(0xfff4e0, 1.4);
+    this.sun = new DirectionalLight(0xfff4e0, 1.4 * LIGHT_SCALE);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.width = 2048;
     this.sun.shadow.mapSize.height = 2048;
@@ -89,8 +92,19 @@ export class DayNight {
 
     const sc = lerpRGB(prev.sunRGB, next.sunRGB, f);
     this.sun.color.setRGB(sc[0], sc[1], sc[2]);
-    this.sun.intensity = lerp(prev.sunInt, next.sunInt, f);
-    this.ambient.intensity = lerp(prev.ambInt, next.ambInt, f);
+    this.sun.intensity = lerp(prev.sunInt, next.sunInt, f) * LIGHT_SCALE;
+    const ambInt = lerp(prev.ambInt, next.ambInt, f);
+    this.ambient.intensity = ambInt * LIGHT_SCALE;
+
+    // Neutral and bright by day, deep blue at night, so shaded walls don't turn navy at noon.
+    const day = Math.min(1, Math.max(0, (ambInt - 0.12) / 0.48));
+    const amb = lerpRGB([0.14, 0.17, 0.36], [0.78, 0.8, 0.86], day);
+    this.ambient.color.setRGB(amb[0], amb[1], amb[2]);
+    const sky = lerpRGB([0.1, 0.14, 0.3], [0.75, 0.85, 1.0], day);
+    const ground = lerpRGB([0.03, 0.03, 0.05], [0.42, 0.38, 0.32], day);
+    this.hemi.color.setRGB(sky[0], sky[1], sky[2]);
+    this.hemi.groundColor.setRGB(ground[0], ground[1], ground[2]);
+    this.hemi.intensity = lerp(0.12, 0.6, day) * LIGHT_SCALE;
 
     const fc = lerpRGB(prev.fogRGB, next.fogRGB, f);
     const fd = lerp(prev.fogDensity, next.fogDensity, f);

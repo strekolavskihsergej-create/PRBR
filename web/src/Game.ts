@@ -23,6 +23,8 @@ import { Shops } from './systems/Shops';
 import { Input } from './input/Input';
 import { HUD } from './ui/HUD';
 import { Physics } from './physics/Physics';
+import type { Profile } from './protocol';
+import { clearSession, loadSession, saveSession } from './session';
 import { GRAVITY } from './constants';
 
 export class Game {
@@ -48,6 +50,7 @@ export class Game {
   input!: Input;
   hud!: HUD;
   private _prevMoney = 0;
+  private _saveTimer = 0;
 
   constructor() {
     const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -115,6 +118,13 @@ export class Game {
 
     // Network
     this.network = new Network(this.player, this.scene, this.hud);
+    this.network.onChat = (msg) => this.hud.addChatMessage(msg);
+    this.network.onSessionLost = () => {
+      clearSession();
+      this.network.logout();
+      this.promptLogin();
+    };
+    this.hud.onChatSend = (text, channel) => this.network.sendChat(text, channel);
 
     // NPC, weapons, shops
     this.npcSystem = new NPCSystem(this.scene);
@@ -122,12 +132,80 @@ export class Game {
     this.shops = new Shops(this.scene);
     this._prevMoney = this.economy.money;
 
-    // Login
-    this.hud.showLogin((username, serverUrl) => {
-      this.network.connect(serverUrl, username);
+    // Progress is flushed when the app goes to the background, not only on the timer.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.saveProgress();
     });
+    window.addEventListener('pagehide', () => this.saveProgress());
 
-    this.hud.showNotification('Город готов! Войдите в игру.', 'success', 2500);
+    this.hud.showNotification('Город готов!', 'success', 2000);
+    void this.beginSession();
+  }
+
+  private async beginSession() {
+    const saved = loadSession();
+    if (saved) {
+      this.hud.showLoginBusy('Вход в аккаунт…');
+      this.network.connect(saved.server);
+      const res = await this.network.authenticate({ mode: 'token', username: saved.username, token: saved.token });
+      if (res.ok) {
+        this.onAuthed(res.profile);
+        return;
+      }
+      // Keep the token across plain network failures; only a rejected token is final.
+      if (res.code === 'invalid_token' || res.code === 'invalid_username') clearSession();
+      else this.hud.showNotification(res.message, 'error', 4000);
+    }
+    this.promptLogin();
+  }
+
+  private promptLogin() {
+    this.hud.setChatEnabled(false);
+    const saved = loadSession();
+    this.hud.showLoginForm(
+      async (mode, username, password, serverUrl) => {
+        this.network.connect(serverUrl);
+        const res = await this.network.authenticate({ mode, username, password });
+        if (!res.ok) return res.message;
+        saveSession({ username: res.profile.username, token: this.network.getSessionToken() ?? '', server: serverUrl });
+        this.onAuthed(res.profile);
+        return null;
+      },
+      { username: saved?.username, server: saved?.server },
+    );
+  }
+
+  private onAuthed(profile: Profile) {
+    this.applyProfile(profile);
+    this.hud.hideLogin();
+    this.hud.setChatEnabled(true);
+    this.hud.showNotification(`Добро пожаловать, ${profile.username}!`, 'success');
+    this._saveTimer = 0;
+  }
+
+  private applyProfile(p: Profile) {
+    this.economy.money = p.money;
+    this._prevMoney = this.economy.money;
+    this.player.health = p.health;
+    this.player.armor = p.armor;
+    this.weapons.restore(p.weapons, p.currentWeapon);
+    if (p.position) {
+      const { x, y, z } = p.position;
+      this.player.body.setNextKinematicTranslation({ x, y: y + 0.3, z });
+      this.player.position.set(x, y + 0.3, z);
+    }
+  }
+
+  private saveProgress() {
+    if (!this.network?.isAuthed) return;
+    const p = this.player.position;
+    this.network.saveState({
+      money: Math.floor(this.economy.money),
+      health: this.player.health,
+      armor: this.player.armor,
+      position: { x: p.x, y: p.y, z: p.z },
+      ...this.weapons.snapshot(),
+    });
   }
 
   start() {
@@ -182,6 +260,13 @@ export class Game {
     // Money sound
     if (this.economy.money > this._prevMoney) this.audio.playMoney();
     this._prevMoney = this.economy.money;
+
+    // Autosave
+    this._saveTimer += dt;
+    if (this._saveTimer >= 30) {
+      this._saveTimer = 0;
+      this.saveProgress();
+    }
 
     // HUD
     this.hud.update(this.player, this.economy, this.wanted);

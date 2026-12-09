@@ -1,24 +1,37 @@
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+
 const express = require('express');
 const http = require('http');
-const path = require('path');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const Player = require('./models/Player');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const { hashPassword, verifyPassword, newToken, hashToken, verifyToken } = require('./lib/auth');
+const { createLimiter } = require('./lib/limiter');
 
 const PORT = Number(process.env.PORT) || 3000;
 const WORLD_ROOM = 'world';
 const USERNAME_RE = /^[\wа-яА-ЯёЁ]{3,20}$/u;
-const SAVE_INTERVAL_MS = 1000;
+const PASSWORD_MIN = 6;
+const PASSWORD_MAX = 64;
+const SAVE_MIN_INTERVAL_MS = 5000;
+const WORLD_LIMIT = 1000;
+const LOCAL_CHAT_RADIUS = 100;
+const CHAT_MAX_LEN = 200;
+const WEAPONS = ['fist', 'pistol', 'uzi'];
 
 let dbConnected = false;
-const online = new Map(); // socket.id -> { id, username, position }
+// socket.id -> { id, username, playerId, position, yaw, moved, state, lastSave }
+const online = new Map();
+
+const loginFailures = createLimiter({ max: 10, windowMs: 10 * 60 * 1000 });
+const registrations = createLimiter({ max: 5, windowMs: 60 * 60 * 1000 });
+const chatLimiter = createLimiter({ max: 5, windowMs: 8000 });
 
 const app = express();
-app.use(express.json());
 
 // The 3D client (web/ build, copied to public/game). Served from this origin so the
-// Android WebView loads it over https and can talk to the same host later.
+// Android WebView loads it over https and can talk to the same host.
 const GAME_DIR = path.join(__dirname, 'public', 'game');
 app.use('/assets', express.static(path.join(GAME_DIR, 'assets'), { maxAge: '1y', immutable: true }));
 app.use(
@@ -34,7 +47,8 @@ app.use(
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: "*", methods: ["GET", "POST"] }
+  cors: { origin: '*', methods: ['GET', 'POST'] },
+  maxHttpBufferSize: 1e5
 });
 
 app.get('/api/status', (req, res) => {
@@ -50,16 +64,6 @@ app.get('/health', (req, res) => {
   });
 });
 
-function publicPlayer(player) {
-  return {
-    id: player.id,
-    username: player.username,
-    position: player.position,
-    money: player.money,
-    inventory: player.inventory
-  };
-}
-
 mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/zaharrp', {
   serverSelectionTimeoutMS: 5000
 })
@@ -69,156 +73,318 @@ mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/zaharrp', {
   })
   .catch(err => console.error('Ошибка БД:', err));
 
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+const fail = (code, message) => ({ ok: false, code, message });
+
+function clientIp(socket) {
+  const fwd = socket.handshake.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  return socket.handshake.address || 'unknown';
+}
+
+function isCoord(v, limit) {
+  return Number.isFinite(v) && Math.abs(v) <= limit;
+}
+
+function publicEntry(e) {
+  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw };
+}
+
+function profileOf(doc) {
+  return {
+    username: doc.username,
+    money: doc.money,
+    health: doc.health,
+    armor: doc.armor,
+    position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : null,
+    weapons: { pistol: doc.weapons.pistol, uzi: doc.weapons.uzi },
+    currentWeapon: doc.currentWeapon
+  };
+}
+
+async function findAccount(name) {
+  const lower = name.toLowerCase();
+  return (await Player.findOne({ usernameLower: lower })) || (await Player.findOne({ username: name }));
+}
+
+// State reported by the client. Bounds are sanity checks only — the economy is still
+// client-authoritative, so this does not stop a determined cheater.
+function sanitizeState(data) {
+  if (!data || typeof data !== 'object') return null;
+  const money = Math.floor(Number(data.money));
+  const health = Number(data.health);
+  const armor = Number(data.armor);
+  const w = data.weapons || {};
+  const pistol = Math.floor(Number(w.pistol));
+  const uzi = Math.floor(Number(w.uzi));
+  const p = data.position;
+
+  if (!Number.isFinite(money) || money < 0 || money > 1e9) return null;
+  if (!Number.isFinite(health) || !Number.isFinite(armor)) return null;
+  if (!Number.isFinite(pistol) || !Number.isFinite(uzi) || pistol < 0 || uzi < 0) return null;
+  if (!WEAPONS.includes(data.currentWeapon)) return null;
+  if (!p || !isCoord(p.x, WORLD_LIMIT) || !isCoord(p.y, 200) || !isCoord(p.z, WORLD_LIMIT)) return null;
+
+  return {
+    money,
+    health: Math.min(100, Math.max(1, health)),
+    armor: Math.min(100, Math.max(0, armor)),
+    pistol: Math.min(500, pistol),
+    uzi: Math.min(500, uzi),
+    currentWeapon: data.currentWeapon,
+    position: { x: p.x, y: p.y, z: p.z }
+  };
+}
+
+async function persistEntry(entry) {
+  if (!dbConnected || !entry || !entry.playerId) return;
+  const set = {};
+  if (entry.state) {
+    set.money = entry.state.money;
+    set.health = entry.state.health;
+    set.armor = entry.state.armor;
+    set['weapons.pistol'] = entry.state.pistol;
+    set['weapons.uzi'] = entry.state.uzi;
+    set.currentWeapon = entry.state.currentWeapon;
+  }
+  if (entry.moved) {
+    set.position = entry.position;
+    set.hasPosition = true;
+  }
+  if (!Object.keys(set).length) return;
+  try {
+    await Player.updateOne({ _id: entry.playerId }, { $set: set });
+  } catch (err) {
+    console.error('Ошибка сохранения игрока:', entry.username, err);
+  }
+}
+
+async function kickExistingSession(playerId) {
+  for (const [sid, entry] of online) {
+    if (entry.playerId !== playerId) continue;
+    const old = io.sockets.sockets.get(sid);
+    await persistEntry(entry);
+    if (old) {
+      old.emit('kicked', { message: 'Вы вошли в аккаунт с другого устройства' });
+      old.disconnect(true);
+    }
+  }
+}
+
+function parseChat(rawText, rawChannel) {
+  let text = typeof rawText === 'string' ? rawText : '';
+  // eslint-disable-next-line no-control-regex
+  text = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  let channel = rawChannel === 'local' ? 'local' : 'global';
+
+  const cmd = /^\/(me|do|l|g)(?:\s+(.*))?$/iu.exec(text);
+  if (cmd) {
+    const name = cmd[1].toLowerCase();
+    text = (cmd[2] || '').trim();
+    channel = name === 'l' ? 'local' : name === 'g' ? 'global' : name;
+  } else if (text.startsWith('/')) {
+    return { error: 'Неизвестная команда. Доступно: /me /do /l /g' };
+  }
+
+  if (!text) return { ignore: true };
+  if (text.length > CHAT_MAX_LEN) text = text.slice(0, CHAT_MAX_LEN);
+  return { channel, text };
+}
+
+// ── sockets ──────────────────────────────────────────────────────────────────
+
 io.on('connection', (socket) => {
-  console.log('Игрок подключился:', socket.id);
+  console.log('Подключение:', socket.id);
+  let authBusy = false;
 
-  socket.on('join', async (username) => {
+  socket.on('auth', async (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (authBusy || online.has(socket.id)) return reply(fail('busy', 'Повторите попытку'));
+    authBusy = true;
     try {
-      if (typeof username !== 'string') {
-        return socket.emit('error_message', { code: 'invalid_username', message: 'Имя должно быть строкой' });
-      }
+      if (!dbConnected) return reply(fail('database_unavailable', 'База данных недоступна'));
+      if (!payload || typeof payload !== 'object') return reply(fail('invalid_request', 'Некорректный запрос'));
 
-      const name = username.trim();
+      const mode = payload.mode;
+      const name = typeof payload.username === 'string' ? payload.username.trim() : '';
+      if (!['login', 'register', 'token'].includes(mode)) return reply(fail('invalid_request', 'Некорректный запрос'));
       if (!USERNAME_RE.test(name)) {
-        return socket.emit('error_message', {
-          code: 'invalid_username',
-          message: 'Имя: 3-20 символов, буквы, цифры и подчёркивание'
-        });
+        return reply(fail('invalid_username', 'Ник: 3-20 символов, буквы, цифры и подчёркивание'));
       }
 
-      if (!dbConnected) {
-        return socket.emit('error_message', { code: 'database_unavailable', message: 'База данных недоступна' });
+      const ip = clientIp(socket);
+      if (loginFailures.isBlocked(ip)) {
+        return reply(fail('rate_limited', 'Слишком много неудачных попыток, подождите несколько минут'));
       }
 
-      const player = await Player.findOneAndUpdate(
-        { username: name },
-        { $setOnInsert: { username: name } },
-        { new: true, upsert: true, setDefaultsOnInsert: true }
-      );
+      let doc = null;
+      let token = null;
 
-      socket.data.username = name;
-      socket.data.playerId = player._id.toString();
-      socket.data.lastSave = 0;
+      if (mode === 'register') {
+        const password = payload.password;
+        if (typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
+          return reply(fail('invalid_password', `Пароль: от ${PASSWORD_MIN} до ${PASSWORD_MAX} символов`));
+        }
+        if (registrations.isBlocked(ip)) {
+          return reply(fail('rate_limited', 'Слишком много регистраций с вашего адреса'));
+        }
+
+        const existing = await findAccount(name);
+        // Legacy accounts created before passwords existed have no hash and can be claimed once.
+        if (existing && existing.passwordHash) return reply(fail('username_taken', 'Этот ник уже занят'));
+
+        const { hash, salt } = await hashPassword(password);
+        token = newToken();
+        const fields = {
+          passwordHash: hash,
+          passwordSalt: salt,
+          tokenHash: hashToken(token),
+          usernameLower: name.toLowerCase(),
+          lastLogin: new Date()
+        };
+        try {
+          if (existing) {
+            doc = await Player.findOneAndUpdate(
+              { _id: existing._id, passwordHash: null },
+              { $set: fields },
+              { new: true }
+            );
+            if (!doc) return reply(fail('username_taken', 'Этот ник уже занят'));
+          } else {
+            doc = await Player.create({ username: name, ...fields });
+          }
+        } catch (err) {
+          if (err && err.code === 11000) return reply(fail('username_taken', 'Этот ник уже занят'));
+          throw err;
+        }
+        registrations.record(ip);
+      } else if (mode === 'login') {
+        const password = payload.password;
+        const found = typeof password === 'string' && password.length <= PASSWORD_MAX ? await findAccount(name) : null;
+        const ok = found && (await verifyPassword(password, found.passwordHash, found.passwordSalt));
+        if (!ok) {
+          loginFailures.record(ip);
+          return reply(fail('invalid_credentials', 'Неверный ник или пароль'));
+        }
+        token = newToken();
+        found.tokenHash = hashToken(token);
+        found.lastLogin = new Date();
+        doc = await found.save();
+      } else {
+        const found = await findAccount(name);
+        if (!found || !verifyToken(payload.token, found.tokenHash)) {
+          loginFailures.record(ip);
+          return reply(fail('invalid_token', 'Сессия истекла, войдите заново'));
+        }
+        found.lastLogin = new Date();
+        doc = await found.save();
+      }
+
+      const playerId = doc._id.toString();
+      await kickExistingSession(playerId);
+      // Re-read: the kicked session may just have flushed newer progress.
+      doc = (await Player.findById(playerId)) || doc;
 
       const entry = {
         id: socket.id,
-        username: name,
-        position: player.position
+        username: doc.username,
+        playerId,
+        position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        moved: false,
+        state: null,
+        lastSave: 0
       };
 
-      // Roster of everyone already in the world, then announce this player.
-      socket.emit('players_list', Array.from(online.values()));
+      socket.emit('players_list', Array.from(online.values()).map(publicEntry));
       online.set(socket.id, entry);
-
       socket.join(WORLD_ROOM);
-      socket.emit('player_data', publicPlayer({ ...entry, money: player.money, inventory: player.inventory }));
-      socket.to(WORLD_ROOM).emit('player_joined', entry);
+      socket.to(WORLD_ROOM).emit('player_joined', publicEntry(entry));
 
-      console.log('Игрок вошёл в мир:', name);
+      console.log('Игрок вошёл в мир:', doc.username);
+      reply({ ok: true, token, profile: profileOf(doc) });
     } catch (err) {
-      console.error('Ошибка join:', err);
-      socket.emit('error_message', { code: 'join_failed', message: 'Не удалось войти в игру' });
+      console.error('Ошибка auth:', err);
+      reply(fail('server_error', 'Ошибка сервера, попробуйте ещё раз'));
+    } finally {
+      authBusy = false;
     }
   });
 
-  socket.on('player_move', async (data) => {
-    try {
-      const entry = online.get(socket.id);
-      if (!entry) return; // движение от игрока, который не вошёл в мир
+  socket.on('player_move', (data) => {
+    const entry = online.get(socket.id);
+    if (!entry) return;
 
-      const position = data && data.position;
-      if (
-        !position ||
-        !Number.isFinite(position.x) ||
-        !Number.isFinite(position.y) ||
-        !Number.isFinite(position.z)
-      ) {
-        return socket.emit('error_message', { code: 'invalid_position', message: 'Некорректные координаты' });
-      }
+    const position = data && data.position;
+    if (!position || !isCoord(position.x, WORLD_LIMIT) || !isCoord(position.y, 200) || !isCoord(position.z, WORLD_LIMIT)) {
+      return;
+    }
 
-      // В реальной игре здесь нужна логика проверки античита
-      const next = { x: position.x, y: position.y, z: position.z };
-      entry.position = next;
-      socket.to(WORLD_ROOM).emit('player_moved', { id: socket.id, username: entry.username, position: next });
+    entry.position = { x: position.x, y: position.y, z: position.z };
+    entry.yaw = Number.isFinite(data.yaw) ? data.yaw : entry.yaw;
+    entry.moved = true;
+    socket.to(WORLD_ROOM).emit('player_moved', publicEntry(entry));
+  });
 
-      // Сохраняем позицию в БД не чаще раза в секунду на игрока.
-      const now = Date.now();
-      if (dbConnected && now - (socket.data.lastSave || 0) >= SAVE_INTERVAL_MS) {
-        socket.data.lastSave = now;
-        Player.updateOne({ _id: socket.data.playerId }, { position: next })
-          .catch(err => console.error('Ошибка сохранения позиции:', err));
-      }
-    } catch (err) {
-      console.error('Ошибка player_move:', err);
+  socket.on('save_state', async (data) => {
+    const entry = online.get(socket.id);
+    if (!entry) return;
+    const clean = sanitizeState(data);
+    if (!clean) return;
+
+    entry.state = clean;
+    const now = Date.now();
+    if (now - entry.lastSave < SAVE_MIN_INTERVAL_MS) return; // flushed on the next save or on disconnect
+    entry.lastSave = now;
+    await persistEntry(entry);
+  });
+
+  socket.on('chat', (data) => {
+    const entry = online.get(socket.id);
+    if (!entry) return;
+    if (!chatLimiter.take(socket.id)) {
+      return socket.emit('error_message', { code: 'chat_rate', message: 'Слишком часто, подождите' });
+    }
+
+    const parsed = parseChat(data && data.text, data && data.channel);
+    if (parsed.ignore) return;
+    if (parsed.error) return socket.emit('error_message', { code: 'chat_command', message: parsed.error });
+
+    const message = { channel: parsed.channel, from: entry.username, text: parsed.text };
+    if (parsed.channel === 'global') {
+      io.to(WORLD_ROOM).emit('chat_message', message);
+      return;
+    }
+
+    for (const [sid, other] of online) {
+      const dx = other.position.x - entry.position.x;
+      const dz = other.position.z - entry.position.z;
+      if (Math.hypot(dx, dz) <= LOCAL_CHAT_RADIUS) io.to(sid).emit('chat_message', message);
     }
   });
 
   socket.on('disconnect', () => {
     const entry = online.get(socket.id);
     online.delete(socket.id);
-    socket.to(WORLD_ROOM).emit('player_left', { id: socket.id, username: entry ? entry.username : null });
-    console.log(entry ? `Игрок отключился: ${entry.username}` : 'Игрок отключился');
+    chatLimiter.reset(socket.id);
+    if (!entry) return;
+    persistEntry(entry);
+    socket.to(WORLD_ROOM).emit('player_left', { id: socket.id, username: entry.username });
+    console.log('Игрок отключился:', entry.username);
   });
 });
 
-// Профиль для Unity-клиента: деньги и позиция без сокета.
-// С Mongo данные постоянные; без Mongo профиль живёт в памяти процесса.
-const memoryProfiles = new Map();
-
-function readPosition(value) {
-  if (!value || typeof value !== 'object') return null;
-  const { x, y, z } = value;
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
-  return { x, y, z };
+// Render sends SIGTERM on every deploy: flush progress before the process goes away.
+async function shutdown() {
+  try {
+    await Promise.all(Array.from(online.values()).map(persistEntry));
+  } finally {
+    process.exit(0);
+  }
 }
-
-app.get('/api/profile/:name', async (req, res) => {
-  const name = String(req.params.name || '').trim();
-  if (!USERNAME_RE.test(name)) return res.status(400).json({ error: 'invalid_username' });
-
-  try {
-    if (dbConnected) {
-      const player = await Player.findOne({ username: name });
-      if (!player) return res.status(404).json({ error: 'not_found', storage: 'db' });
-      return res.json({ username: name, money: player.money, position: player.position, storage: 'db' });
-    }
-
-    const stored = memoryProfiles.get(name);
-    if (!stored) return res.status(404).json({ error: 'not_found', storage: 'memory' });
-    return res.json({ username: name, money: stored.money, position: stored.position, storage: 'memory' });
-  } catch (err) {
-    console.error('Ошибка GET /api/profile:', err);
-    return res.status(500).json({ error: 'server_error' });
-  }
-});
-
-app.post('/api/profile/:name', async (req, res) => {
-  const name = String(req.params.name || '').trim();
-  if (!USERNAME_RE.test(name)) return res.status(400).json({ error: 'invalid_username' });
-
-  const money = Number(req.body && req.body.money);
-  if (!Number.isFinite(money) || money < 0 || money > 1e9) return res.status(400).json({ error: 'invalid_money' });
-
-  const position = readPosition(req.body && req.body.position);
-  if (!position) return res.status(400).json({ error: 'invalid_position' });
-
-  try {
-    if (dbConnected) {
-      const player = await Player.findOneAndUpdate(
-        { username: name },
-        { $set: { money, position } },
-        { new: true, upsert: true, setDefaultsOnInsert: true }
-      );
-      return res.json({ username: name, money: player.money, position: player.position, storage: 'db' });
-    }
-
-    memoryProfiles.set(name, { money, position });
-    return res.json({ username: name, money, position, storage: 'memory' });
-  } catch (err) {
-    console.error('Ошибка POST /api/profile:', err);
-    return res.status(500).json({ error: 'server_error' });
-  }
-});
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 server.listen(PORT, () => {
   console.log(`Сервер запущен на порту ${PORT}`);

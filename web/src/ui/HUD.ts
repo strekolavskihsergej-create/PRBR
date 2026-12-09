@@ -3,6 +3,7 @@ import type { JobType } from '../systems/Jobs';
 import type { Player } from '../entities/Player';
 import type { Economy } from '../systems/Economy';
 import type { Wanted } from '../systems/Wanted';
+import type { ChatMessage } from '../protocol';
 import { MINIMAP_RANGE, MINIMAP_SIZE } from '../constants';
 
 type NotifKind = 'info' | 'success' | 'error' | 'money';
@@ -31,6 +32,12 @@ export class HUD {
   private timeEl!: HTMLElement;
   private shopOverlay!: HTMLElement;
   private shopHint!: HTMLElement;
+  private chatEl!: HTMLElement;
+  private chatLog!: HTMLElement;
+  private chatInput!: HTMLInputElement;
+  private chatChannel: 'global' | 'local' = 'global';
+  private chatEnabled = false;
+  onChatSend: ((text: string, channel: 'global' | 'local') => void) | null = null;
   onJobSelect: ((type: JobType) => void) | null = null;
   private notifications: Notif[] = [];
 
@@ -87,18 +94,18 @@ export class HUD {
         left:39px;top:39px;pointer-events:none;transition:none; }
 
       /* Action buttons */
-      #btn-action { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+70px);right:24px;
+      #btn-action { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 70px);right:24px;
         width:64px;height:64px;border-radius:50%;
         background:rgba(42,127,255,.75);border:2px solid rgba(255,255,255,.4);
         display:flex;align-items:center;justify-content:center;
         font:700 13px 'Arial',sans-serif;color:#fff;touch-action:none;
         box-shadow:0 2px 8px rgba(0,0,0,.4); }
-      #btn-sprint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+10px);right:calc(24px+74px);
+      #btn-sprint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 10px);right:calc(24px + 74px);
         width:52px;height:52px;border-radius:50%;
         background:rgba(255,170,34,.7);border:2px solid rgba(255,255,255,.3);
         display:flex;align-items:center;justify-content:center;
         font:700 11px 'Arial',sans-serif;color:#fff;touch-action:none; }
-      #btn-brake { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+10px);right:24px;
+      #btn-brake { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 10px);right:24px;
         width:52px;height:52px;border-radius:50%;
         background:rgba(229,51,51,.7);border:2px solid rgba(255,255,255,.3);
         display:flex;align-items:center;justify-content:center;
@@ -142,7 +149,7 @@ export class HUD {
       #job-progress-fill { height:100%;background:#dd2222;width:0%;transition:width .1s; }
 
       /* Weapon HUD */
-      #weapon-hud { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+90px);right:24px;
+      #weapon-hud { position:absolute;top:calc(env(safe-area-inset-top,12px) + 158px);right:12px;
         background:rgba(0,0,0,.62);border-radius:10px;padding:5px 10px;min-width:70px;text-align:right;
         pointer-events:none;display:flex;flex-direction:column;align-items:flex-end; }
       #weapon-name { color:#fff;font:600 11px Arial,sans-serif; }
@@ -157,7 +164,7 @@ export class HUD {
         color:#fff;font:700 13px Arial,sans-serif;pointer-events:none;white-space:nowrap; }
 
       /* Attack button */
-      #btn-attack { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+155px);right:24px;
+      #btn-attack { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 155px);right:24px;
         width:52px;height:52px;border-radius:50%;
         background:rgba(220,40,40,.78);border:2px solid rgba(255,255,255,.3);
         display:flex;align-items:center;justify-content:center;
@@ -165,7 +172,7 @@ export class HUD {
         box-shadow:0 2px 8px rgba(0,0,0,.4); }
 
       /* Shop hint */
-      #shop-hint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+280px);left:50%;
+      #shop-hint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 280px);left:50%;
         transform:translateX(-50%);white-space:nowrap;
         background:rgba(0,0,0,.78);color:#fff;padding:5px 16px;border-radius:20px;
         font:600 12px Arial,sans-serif;display:none;pointer-events:none; }
@@ -190,6 +197,39 @@ export class HUD {
       #shop-close { background:rgba(255,255,255,.1);color:#ccc;border:1px solid #444;border-radius:8px;
         font:600 13px Arial,sans-serif;padding:10px;cursor:pointer;margin-top:2px; }
       #shop-close:hover { background:rgba(255,255,255,.18); }
+
+      /* Login extras */
+      #login-tabs { display:flex;gap:6px; }
+      .login-tab { flex:1;background:#262640;color:#aaa;border:1px solid #444;border-radius:8px;
+        font:700 13px Arial,sans-serif;padding:8px;cursor:pointer; }
+      .login-tab.active { background:var(--accent);color:#fff;border-color:var(--accent); }
+      #login-err { color:#ee5533;font:400 12px Arial,sans-serif;min-height:14px; }
+      #login-adv summary { color:#888;font:400 12px Arial,sans-serif;cursor:pointer;margin-bottom:6px; }
+      #login-adv .login-input { width:100%; }
+      #login-busy { color:#ccc;font:400 14px Arial,sans-serif;text-align:center; }
+
+      /* Chat */
+      #chat { position:absolute;top:calc(env(safe-area-inset-top,12px) + 84px);left:12px;
+        width:min(320px,56vw);display:flex;flex-direction:column;gap:4px;pointer-events:none;z-index:20; }
+      #chat-log { display:flex;flex-direction:column;justify-content:flex-end;max-height:150px;overflow:hidden; }
+      #chat.open #chat-log { max-height:38vh;overflow-y:auto;pointer-events:auto; }
+      .chat-line { font:12px/1.35 Arial,sans-serif;color:#fff;background:rgba(0,0,0,.32);
+        text-shadow:0 0 3px #000;padding:1px 6px;border-radius:4px;margin-top:2px;word-break:break-word; }
+      .chat-line.old { display:none; }
+      #chat.open .chat-line.old { display:block;opacity:.85; }
+      .chat-line.global .chat-tag { color:#7fd1ff; }
+      .chat-line.local { color:#e3edf7; }
+      .chat-line.local .chat-tag { color:#9be39b; }
+      .chat-line.me { color:#d3a6ff;font-style:italic; }
+      .chat-line.do { color:#ffc27a;font-style:italic; }
+      #chat-bar { display:none;gap:4px;pointer-events:auto; }
+      #chat.open #chat-bar { display:flex; }
+      #chat.open #chat-open { display:none; }
+      #chat-input { flex:1;min-width:0;background:rgba(0,0,0,.72);border:1px solid #556;border-radius:8px;
+        color:#fff;font:15px Arial,sans-serif;padding:6px 8px;outline:none; }
+      #chat-bar button,#chat-open { background:rgba(0,0,0,.65);color:#fff;border:1px solid rgba(255,255,255,.25);
+        border-radius:8px;font:700 12px Arial,sans-serif;padding:6px 9px;cursor:pointer;pointer-events:auto; }
+      #chat-open { align-self:flex-start;font-size:16px; }
     `;
     document.head.appendChild(style);
 
@@ -301,42 +341,187 @@ export class HUD {
     this.shopOverlay.id = 'shop-overlay';
     this.shopOverlay.innerHTML = `<div id="shop-box"><div id="shop-title">Магазин</div></div>`;
     this.root.appendChild(this.shopOverlay);
+
+    this.buildChat();
   }
 
-  showLogin(onJoin: (username: string, serverUrl: string) => void) {
+  showLoginBusy(text: string) {
+    this.loginOverlay.innerHTML = `
+      <div id="login-box">
+        <h2>🏙️ Black Russia</h2>
+        <p id="login-busy"></p>
+      </div>
+    `;
+    document.getElementById('login-busy')!.textContent = text;
+    this.loginOverlay.style.display = 'flex';
+  }
+
+  showLoginForm(
+    onSubmit: (mode: 'login' | 'register', username: string, password: string, serverUrl: string) => Promise<string | null>,
+    prefill: { username?: string; server?: string } = {},
+  ) {
     this.loginOverlay.innerHTML = `
       <div id="login-box">
         <h2>🏙️ Black Russia</h2>
         <p>Мобильная онлайн RP-игра</p>
-        <label class="login-label">Ник</label>
-        <input id="inp-nick" class="login-input" placeholder="Например: Zahar" maxlength="20" autocomplete="off" />
-        <label class="login-label">Адрес сервера</label>
-        <input id="inp-srv" class="login-input" placeholder="192.168.0.10:3000" autocomplete="off" />
-        <div id="login-err" style="color:#e53;font:400 12px Arial,sans-serif;min-height:14px"></div>
-        <button id="btn-join" class="login-btn">Войти в игру</button>
+        <div id="login-tabs">
+          <button type="button" id="tab-login" class="login-tab active">Вход</button>
+          <button type="button" id="tab-register" class="login-tab">Регистрация</button>
+        </div>
+        <label class="login-label" for="inp-nick">Ник</label>
+        <input id="inp-nick" class="login-input" placeholder="Например: Zahar" maxlength="20"
+          autocomplete="username" autocapitalize="off" spellcheck="false" />
+        <label class="login-label" for="inp-pass">Пароль</label>
+        <input id="inp-pass" type="password" class="login-input" placeholder="Минимум 6 символов" maxlength="64"
+          autocomplete="current-password" />
+        <details id="login-adv">
+          <summary>Дополнительно</summary>
+          <input id="inp-srv" class="login-input" placeholder="Адрес сервера (по умолчанию основной)"
+            autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </details>
+        <div id="login-err"></div>
+        <button type="button" id="btn-join" class="login-btn">Войти в игру</button>
       </div>
     `;
     this.loginOverlay.style.display = 'flex';
 
     const nickInp = document.getElementById('inp-nick') as HTMLInputElement;
+    const passInp = document.getElementById('inp-pass') as HTMLInputElement;
     const srvInp = document.getElementById('inp-srv') as HTMLInputElement;
     const btn = document.getElementById('btn-join') as HTMLButtonElement;
     const err = document.getElementById('login-err')!;
+    const tabLogin = document.getElementById('tab-login')!;
+    const tabRegister = document.getElementById('tab-register')!;
+    nickInp.value = prefill.username ?? '';
+    srvInp.value = prefill.server ?? '';
 
-    btn.addEventListener('click', () => {
+    let mode: 'login' | 'register' = 'login';
+    const setMode = (m: 'login' | 'register') => {
+      mode = m;
+      tabLogin.classList.toggle('active', m === 'login');
+      tabRegister.classList.toggle('active', m === 'register');
+      btn.textContent = m === 'login' ? 'Войти в игру' : 'Создать аккаунт';
+      passInp.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+      err.textContent = '';
+    };
+    tabLogin.addEventListener('click', () => setMode('login'));
+    tabRegister.addEventListener('click', () => setMode('register'));
+
+    const submit = async () => {
+      if (btn.disabled) return;
       const nick = nickInp.value.trim();
-      const srv = srvInp.value.trim();
+      const pass = passInp.value;
       if (nick.length < 3) { err.textContent = 'Ник: минимум 3 символа'; return; }
+      if (mode === 'register' && pass.length < 6) { err.textContent = 'Пароль: минимум 6 символов'; return; }
+      if (!pass) { err.textContent = 'Введите пароль'; return; }
       err.textContent = '';
       btn.disabled = true;
+      const label = btn.textContent;
       btn.textContent = 'Подключение…';
-      this.loginOverlay.style.display = 'none';
-      onJoin(nick, srv);
-    });
+      const error = await onSubmit(mode, nick, pass, srvInp.value.trim());
+      if (error === null) {
+        this.hideLogin();
+      } else {
+        err.textContent = error;
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    };
+    btn.addEventListener('click', () => void submit());
+    passInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') void submit(); });
   }
 
   hideLogin() {
     this.loginOverlay.style.display = 'none';
+  }
+
+  // ── Chat ───────────────────────────────────────────────────────────────
+
+  setChatEnabled(enabled: boolean) {
+    this.chatEnabled = enabled;
+    this.chatEl.style.display = enabled ? 'flex' : 'none';
+    if (!enabled) this.closeChat();
+  }
+
+  addChatMessage(msg: ChatMessage) {
+    const line = document.createElement('div');
+    line.className = `chat-line ${msg.channel}`;
+    if (msg.channel === 'me') {
+      line.textContent = `* ${msg.from} ${msg.text}`;
+    } else if (msg.channel === 'do') {
+      line.textContent = `* ${msg.text} (${msg.from})`;
+    } else {
+      const tag = document.createElement('span');
+      tag.className = 'chat-tag';
+      tag.textContent = msg.channel === 'global' ? '[Общий] ' : '[Рядом] ';
+      line.append(tag, document.createTextNode(`${msg.from}: ${msg.text}`));
+    }
+    this.chatLog.appendChild(line);
+    while (this.chatLog.childElementCount > 60) this.chatLog.firstElementChild!.remove();
+    this.chatLog.scrollTop = this.chatLog.scrollHeight;
+    setTimeout(() => line.classList.add('old'), 12000);
+  }
+
+  openChat() {
+    if (!this.chatEnabled) return;
+    this.chatEl.classList.add('open');
+    document.exitPointerLock?.();
+    this.chatLog.scrollTop = this.chatLog.scrollHeight;
+    setTimeout(() => this.chatInput.focus(), 0);
+  }
+
+  closeChat() {
+    this.chatEl.classList.remove('open');
+    this.chatInput.blur();
+  }
+
+  private submitChat() {
+    const text = this.chatInput.value.trim();
+    this.chatInput.value = '';
+    if (text) this.onChatSend?.(text, this.chatChannel);
+    this.closeChat();
+  }
+
+  private buildChat() {
+    this.chatEl = document.createElement('div');
+    this.chatEl.id = 'chat';
+    this.chatEl.style.display = 'none';
+    this.chatEl.innerHTML = `
+      <div id="chat-log"></div>
+      <div id="chat-bar">
+        <button type="button" id="chat-channel">Общий</button>
+        <input id="chat-input" maxlength="200" placeholder="Сообщение… (/me /do)" autocomplete="off" />
+        <button type="button" id="chat-send">➤</button>
+        <button type="button" id="chat-close">✕</button>
+      </div>
+      <button type="button" id="chat-open">💬</button>
+    `;
+    this.root.appendChild(this.chatEl);
+    this.chatLog = document.getElementById('chat-log')!;
+    this.chatInput = document.getElementById('chat-input') as HTMLInputElement;
+    const channelBtn = document.getElementById('chat-channel')!;
+
+    channelBtn.addEventListener('click', () => {
+      this.chatChannel = this.chatChannel === 'global' ? 'local' : 'global';
+      channelBtn.textContent = this.chatChannel === 'global' ? 'Общий' : 'Рядом';
+      this.chatInput.focus();
+    });
+    document.getElementById('chat-open')!.addEventListener('click', () => this.openChat());
+    document.getElementById('chat-close')!.addEventListener('click', () => this.closeChat());
+    document.getElementById('chat-send')!.addEventListener('click', () => this.submitChat());
+    this.chatInput.addEventListener('keydown', (e) => {
+      // Stop here: the window-level Enter shortcut would otherwise reopen the chat we just closed.
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.submitChat(); }
+      else if (e.key === 'Escape') { e.stopPropagation(); this.closeChat(); }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Enter' || !this.chatEnabled || this.chatEl.classList.contains('open')) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      this.openChat();
+    });
   }
 
   update(player: Player, economy: Economy, wanted: Wanted) {
