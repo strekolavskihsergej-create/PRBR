@@ -1,0 +1,107 @@
+import { AmbientLight, Color, DirectionalLight, FogExp2, HemisphereLight, type Scene } from 'three';
+
+function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
+type RGB = [number, number, number];
+function lerpRGB(a: RGB, b: RGB, t: number): RGB {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
+
+interface Phase {
+  t: number;
+  sunRGB: RGB; sunInt: number;
+  ambInt: number;
+  fogRGB: RGB; fogDensity: number;
+}
+
+const PHASES: Phase[] = [
+  { t: 0.00, sunRGB: [0.05,0.05,0.18], sunInt: 0.05, ambInt: 0.12, fogRGB: [0.01,0.01,0.06], fogDensity: 0.0020 },
+  { t: 0.22, sunRGB: [0.05,0.05,0.18], sunInt: 0.05, ambInt: 0.12, fogRGB: [0.02,0.02,0.07], fogDensity: 0.0018 },
+  { t: 0.25, sunRGB: [1.0,0.5,0.2],    sunInt: 0.5,  ambInt: 0.3,  fogRGB: [0.5,0.25,0.12],  fogDensity: 0.0015 },
+  { t: 0.33, sunRGB: [1.0,0.9,0.65],   sunInt: 1.0,  ambInt: 0.5,  fogRGB: [0.45,0.5,0.6],   fogDensity: 0.0012 },
+  { t: 0.50, sunRGB: [1.0,0.98,0.95],  sunInt: 1.4,  ambInt: 0.6,  fogRGB: [0.5,0.58,0.68],  fogDensity: 0.0010 },
+  { t: 0.67, sunRGB: [1.0,0.85,0.5],   sunInt: 1.0,  ambInt: 0.5,  fogRGB: [0.5,0.4,0.3],    fogDensity: 0.0012 },
+  { t: 0.75, sunRGB: [1.0,0.35,0.08],  sunInt: 0.5,  ambInt: 0.28, fogRGB: [0.45,0.18,0.08],  fogDensity: 0.0015 },
+  { t: 0.83, sunRGB: [0.1,0.05,0.2],   sunInt: 0.08, ambInt: 0.14, fogRGB: [0.03,0.03,0.08],  fogDensity: 0.0018 },
+  { t: 1.00, sunRGB: [0.05,0.05,0.18], sunInt: 0.05, ambInt: 0.12, fogRGB: [0.01,0.01,0.06],  fogDensity: 0.0020 },
+];
+
+export class DayNight {
+  timeOfDay = 0.35;
+  private sun: DirectionalLight;
+  private ambient: AmbientLight;
+  private hemi: HemisphereLight;
+  private scene: Scene;
+  private readonly DAY_LENGTH = 480;
+
+  constructor(scene: Scene) {
+    this.scene = scene;
+
+    this.ambient = new AmbientLight(0x334455, 0.5);
+    scene.add(this.ambient);
+
+    this.hemi = new HemisphereLight(0x6688cc, 0x334422, 0.4);
+    scene.add(this.hemi);
+
+    this.sun = new DirectionalLight(0xfff4e0, 1.4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.width = 2048;
+    this.sun.shadow.mapSize.height = 2048;
+    this.sun.shadow.camera.near = 10;
+    this.sun.shadow.camera.far = 1000;
+    this.sun.shadow.camera.left = -400;
+    this.sun.shadow.camera.right = 400;
+    this.sun.shadow.camera.top = 400;
+    this.sun.shadow.camera.bottom = -400;
+    this.sun.shadow.bias = -0.001;
+    scene.add(this.sun);
+    scene.add(this.sun.target);
+
+    this.applyLighting();
+  }
+
+  update(dt: number): void {
+    this.timeOfDay = (this.timeOfDay + dt / this.DAY_LENGTH) % 1;
+    this.applyLighting();
+  }
+
+  getHour(): number { return this.timeOfDay * 24; }
+
+  getTimeString(): string {
+    const h = this.getHour();
+    const hh = Math.floor(h);
+    const mm = Math.floor((h % 1) * 60);
+    return `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+  }
+
+  isNight(): boolean { const h = this.getHour(); return h < 6 || h > 20; }
+
+  private applyLighting(): void {
+    const t = this.timeOfDay;
+    let prev = PHASES[PHASES.length - 2];
+    let next = PHASES[PHASES.length - 1];
+    for (let i = 0; i < PHASES.length - 1; i++) {
+      if (t >= PHASES[i].t && t <= PHASES[i + 1].t) {
+        prev = PHASES[i]; next = PHASES[i + 1]; break;
+      }
+    }
+    const span = next.t - prev.t || 1;
+    const f = Math.max(0, Math.min(1, (t - prev.t) / span));
+
+    const sc = lerpRGB(prev.sunRGB, next.sunRGB, f);
+    this.sun.color.setRGB(sc[0], sc[1], sc[2]);
+    this.sun.intensity = lerp(prev.sunInt, next.sunInt, f);
+    this.ambient.intensity = lerp(prev.ambInt, next.ambInt, f);
+
+    const fc = lerpRGB(prev.fogRGB, next.fogRGB, f);
+    const fd = lerp(prev.fogDensity, next.fogDensity, f);
+    const fogColor = new Color(fc[0], fc[1], fc[2]);
+    this.scene.fog = new FogExp2(fogColor.getHex(), fd);
+    this.scene.background = new Color(fc[0] * 0.72, fc[1] * 0.80, fc[2] * 0.90);
+
+    const sunAngle = (t - 0.25) * Math.PI * 2;
+    const sunH = Math.max(5, Math.sin((t - 0.25) * Math.PI) * 500);
+    this.sun.position.set(Math.sin(sunAngle) * 400, sunH, Math.cos(sunAngle) * 300);
+    this.sun.target.position.set(0, 0, 0);
+    this.sun.target.updateWorldMatrix(false, false);
+  }
+}

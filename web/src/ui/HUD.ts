@@ -25,6 +25,12 @@ export class HUD {
   private jobObjectiveEl!: HTMLElement;
   private jobProgressWrap!: HTMLElement;
   private jobProgressFill!: HTMLElement;
+  private weaponNameEl!: HTMLElement;
+  private weaponAmmoEl!: HTMLElement;
+  private weaponReloadFill!: HTMLElement;
+  private timeEl!: HTMLElement;
+  private shopOverlay!: HTMLElement;
+  private shopHint!: HTMLElement;
   onJobSelect: ((type: JobType) => void) | null = null;
   private notifications: Notif[] = [];
 
@@ -134,6 +140,56 @@ export class HUD {
         left:50%;transform:translateX(-50%);width:180px;height:8px;
         background:rgba(0,0,0,.5);border-radius:4px;overflow:hidden;display:none; }
       #job-progress-fill { height:100%;background:#dd2222;width:0%;transition:width .1s; }
+
+      /* Weapon HUD */
+      #weapon-hud { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+90px);right:24px;
+        background:rgba(0,0,0,.62);border-radius:10px;padding:5px 10px;min-width:70px;text-align:right;
+        pointer-events:none;display:flex;flex-direction:column;align-items:flex-end; }
+      #weapon-name { color:#fff;font:600 11px Arial,sans-serif; }
+      #weapon-ammo { color:#88ccff;font:700 15px Arial,sans-serif; }
+      #weapon-reload-wrap { width:60px;height:3px;background:rgba(255,255,255,.25);border-radius:2px;
+        margin-top:3px;overflow:hidden;display:none; }
+      #weapon-reload-fill { height:100%;background:#ff8833;width:0%;transition:width .08s; }
+
+      /* Clock */
+      #time-clock { position:absolute;top:env(safe-area-inset-top,12px);left:50%;transform:translateX(-50%);
+        background:rgba(0,0,0,.55);border-radius:8px;padding:3px 10px;
+        color:#fff;font:700 13px Arial,sans-serif;pointer-events:none;white-space:nowrap; }
+
+      /* Attack button */
+      #btn-attack { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+155px);right:24px;
+        width:52px;height:52px;border-radius:50%;
+        background:rgba(220,40,40,.78);border:2px solid rgba(255,255,255,.3);
+        display:flex;align-items:center;justify-content:center;
+        font:700 20px Arial,sans-serif;color:#fff;touch-action:none;
+        box-shadow:0 2px 8px rgba(0,0,0,.4); }
+
+      /* Shop hint */
+      #shop-hint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px)+280px);left:50%;
+        transform:translateX(-50%);white-space:nowrap;
+        background:rgba(0,0,0,.78);color:#fff;padding:5px 16px;border-radius:20px;
+        font:600 12px Arial,sans-serif;display:none;pointer-events:none; }
+
+      /* Shop overlay */
+      #shop-overlay { position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+        background:rgba(0,0,0,.85);z-index:90; }
+      #shop-overlay.active { display:flex; }
+      #shop-box { background:#1a1a2e;border-radius:16px;padding:20px;width:300px;max-width:90vw;
+        display:flex;flex-direction:column;gap:8px;max-height:72vh;overflow-y:auto; }
+      #shop-title { color:#fff;font:700 18px Arial,sans-serif;text-align:center;
+        padding-bottom:8px;border-bottom:1px solid #333; }
+      .shop-item { background:#262640;border-radius:8px;padding:9px 11px;
+        display:flex;justify-content:space-between;align-items:center;gap:8px; }
+      .shop-item-info { flex:1; }
+      .shop-item-name { color:#ddd;font:400 12px Arial,sans-serif; }
+      .shop-item-price { color:#ffcc44;font:700 12px Arial,sans-serif;margin-top:2px; }
+      .shop-buy-btn { background:#2a7fff;color:#fff;border:none;border-radius:6px;
+        font:700 11px Arial,sans-serif;padding:6px 10px;cursor:pointer;white-space:nowrap; }
+      .shop-buy-btn:hover { background:#1a6fee; }
+      .shop-buy-btn:disabled { background:#444;cursor:default; }
+      #shop-close { background:rgba(255,255,255,.1);color:#ccc;border:1px solid #444;border-radius:8px;
+        font:600 13px Arial,sans-serif;padding:10px;cursor:pointer;margin-top:2px; }
+      #shop-close:hover { background:rgba(255,255,255,.18); }
     `;
     document.head.appendChild(style);
 
@@ -215,6 +271,36 @@ export class HUD {
     this.jobProgressFill.id = 'job-progress-fill';
     this.jobProgressWrap.appendChild(this.jobProgressFill);
     this.root.appendChild(this.jobProgressWrap);
+
+    // ── WEAPON HUD ───────────────────────────────────────────────────────
+    const wHud = document.createElement('div');
+    wHud.id = 'weapon-hud';
+    wHud.innerHTML = `
+      <div id="weapon-name">✊ Кулаки</div>
+      <div id="weapon-ammo">∞</div>
+      <div id="weapon-reload-wrap"><div id="weapon-reload-fill"></div></div>
+    `;
+    this.root.appendChild(wHud);
+    this.weaponNameEl = document.getElementById('weapon-name')!;
+    this.weaponAmmoEl = document.getElementById('weapon-ammo')!;
+    this.weaponReloadFill = document.getElementById('weapon-reload-fill')!;
+
+    // ── CLOCK ────────────────────────────────────────────────────────────
+    this.timeEl = document.createElement('div');
+    this.timeEl.id = 'time-clock';
+    this.timeEl.textContent = '12:00';
+    this.root.appendChild(this.timeEl);
+
+    // ── SHOP HINT ────────────────────────────────────────────────────────
+    this.shopHint = document.createElement('div');
+    this.shopHint.id = 'shop-hint';
+    this.root.appendChild(this.shopHint);
+
+    // ── SHOP OVERLAY ─────────────────────────────────────────────────────
+    this.shopOverlay = document.createElement('div');
+    this.shopOverlay.id = 'shop-overlay';
+    this.shopOverlay.innerHTML = `<div id="shop-box"><div id="shop-title">Магазин</div></div>`;
+    this.root.appendChild(this.shopOverlay);
   }
 
   showLogin(onJoin: (username: string, serverUrl: string) => void) {
@@ -473,6 +559,7 @@ export class HUD {
     makeBtn('btn-action', 'E', 'action');
     makeBtn('btn-sprint', '⚡', 'sprint');
     makeBtn('btn-brake', '🛑', 'brake');
+    makeBtn('btn-attack', '🎯', 'attack');
   }
 
   setJobObjective(text: string) {
@@ -496,4 +583,55 @@ export class HUD {
   registerInput(input: Input) {
     (window as unknown as Record<string, unknown>).__joyInput = input;
   }
+
+  updateWeapon(name: string, ammo: number | null, isReloading: boolean, reloadProgress: number): void {
+    this.weaponNameEl.textContent = name;
+    this.weaponAmmoEl.textContent = ammo === null ? '∞' : ammo.toString();
+    const wrap = document.getElementById('weapon-reload-wrap');
+    if (wrap) wrap.style.display = isReloading ? 'block' : 'none';
+    this.weaponReloadFill.style.width = `${Math.round(reloadProgress * 100)}%`;
+  }
+
+  updateTime(timeStr: string): void {
+    this.timeEl.textContent = timeStr;
+  }
+
+  showShopHint(text: string): void {
+    this.shopHint.textContent = text;
+    this.shopHint.style.display = 'block';
+  }
+
+  hideShopHint(): void { this.shopHint.style.display = 'none'; }
+
+  showShopModal(title: string, items: { name: string; price: number }[], onBuy: (idx: number) => void): void {
+    const box = this.shopOverlay.querySelector('#shop-box')!;
+    box.innerHTML = `<div id="shop-title">${title}</div>`;
+    items.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'shop-item';
+      row.innerHTML = `
+        <div class="shop-item-info">
+          <div class="shop-item-name">${item.name}</div>
+          <div class="shop-item-price">₽ ${item.price.toLocaleString('ru-RU')}</div>
+        </div>
+        <button class="shop-buy-btn">Купить</button>
+      `;
+      const btn = row.querySelector('.shop-buy-btn') as HTMLButtonElement;
+      btn.addEventListener('click', () => {
+        btn.disabled = true;
+        onBuy(idx);
+        setTimeout(() => { btn.disabled = false; }, 500);
+      });
+      box.appendChild(row);
+    });
+    const closeBtn = document.createElement('button');
+    closeBtn.id = 'shop-close';
+    closeBtn.textContent = 'Закрыть';
+    closeBtn.addEventListener('click', () => this.hideShopModal());
+    box.appendChild(closeBtn);
+    this.shopOverlay.classList.add('active');
+  }
+
+  hideShopModal(): void { this.shopOverlay.classList.remove('active'); }
+  isShopOpen(): boolean { return this.shopOverlay.classList.contains('active'); }
 }

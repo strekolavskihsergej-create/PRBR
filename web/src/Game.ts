@@ -8,7 +8,6 @@ import {
 } from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { City } from './world/City';
-import { setupLighting } from './world/Lighting';
 import { Player } from './entities/Player';
 import { Camera } from './systems/Camera';
 import { Network } from './systems/Network';
@@ -16,6 +15,11 @@ import { Economy } from './systems/Economy';
 import { Wanted } from './systems/Wanted';
 import { Traffic } from './systems/Traffic';
 import { Jobs } from './systems/Jobs';
+import { AudioSystem } from './systems/Audio';
+import { DayNight } from './systems/DayNight';
+import { NPCSystem } from './systems/NPC';
+import { WeaponSystem } from './systems/WeaponSystem';
+import { Shops } from './systems/Shops';
 import { Input } from './input/Input';
 import { HUD } from './ui/HUD';
 import { Physics } from './physics/Physics';
@@ -36,8 +40,14 @@ export class Game {
   wanted!: Wanted;
   traffic!: Traffic;
   jobs!: Jobs;
+  audio!: AudioSystem;
+  dayNight!: DayNight;
+  npcSystem!: NPCSystem;
+  weapons!: WeaponSystem;
+  shops!: Shops;
   input!: Input;
   hud!: HUD;
+  private _prevMoney = 0;
 
   constructor() {
     const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -61,11 +71,18 @@ export class Game {
   }
 
   async init() {
-    // Lighting
-    setupLighting(this.scene);
-
     // HUD (must be first so systems can call showNotification)
     this.hud = new HUD();
+
+    // Lighting & day-night
+    this.dayNight = new DayNight(this.scene);
+
+    // Audio (context starts suspended until user gesture)
+    this.audio = new AudioSystem();
+    this.audio.init();
+    const resumeAudio = () => this.audio.resume();
+    document.addEventListener('touchstart', resumeAudio, { once: true });
+    document.addEventListener('click', resumeAudio, { once: true });
 
     // Input
     this.input = new Input();
@@ -99,6 +116,12 @@ export class Game {
     // Network
     this.network = new Network(this.player, this.scene, this.hud);
 
+    // NPC, weapons, shops
+    this.npcSystem = new NPCSystem(this.scene);
+    this.weapons = new WeaponSystem();
+    this.shops = new Shops(this.scene);
+    this._prevMoney = this.economy.money;
+
     // Login
     this.hud.showLogin((username, serverUrl) => {
       this.network.connect(serverUrl, username);
@@ -126,21 +149,56 @@ export class Game {
     this.physics.step(dt);
 
     // Systems
+    this.dayNight.update(dt);
     this.wanted.update(dt);
     this.player.update(dt, this.input, this.traffic.getVehicles());
     this.cameraSystem.update(dt);
     this.traffic.update(dt);
     this.jobs.update(dt, this.player, this.economy, this.wanted, this.hud, this.input);
+    this.npcSystem.update(dt, this.player, this.wanted);
+    this.weapons.update(dt);
+    this.shops.update(dt, this.player, this.economy, this.wanted, this.weapons, this.hud, this.input);
     this.network.update(dt);
+
+    // Attack input
+    if (!this.player.isInVehicle) {
+      const fireInput = this.input.isHeld('attack') || this.input.justPressed('attack');
+      if (fireInput && this.weapons.fire(this.camera, this.npcSystem)) {
+        if (this.weapons.current === 'fist') {
+          this.audio.playPunch();
+        } else {
+          this.audio.playGunshot();
+          this.wanted.addStar();
+        }
+      }
+    }
+
+    // Audio: footsteps + engine
+    const mv = this.input.getMove();
+    const isMoving = !this.player.isInVehicle && (Math.abs(mv.x) > 0.1 || Math.abs(mv.y) > 0.1);
+    this.audio.updateFootstep(dt, isMoving, this.player.isInVehicle);
+    this.audio.setEngineSpeed(this.player.vehicle?.currentSpeed ?? 0, this.player.isInVehicle);
+
+    // Money sound
+    if (this.economy.money > this._prevMoney) this.audio.playMoney();
+    this._prevMoney = this.economy.money;
 
     // HUD
     this.hud.update(this.player, this.economy, this.wanted);
     this.hud.updateOnline(this.network.getPlayerCount());
+    this.hud.updateTime(this.dayNight.getTimeString());
+    const def = this.weapons.getDef();
+    this.hud.updateWeapon(
+      `${def.emoji} ${def.nameLong}`,
+      this.weapons.current === 'fist' ? null : this.weapons.getCurrentAmmo(),
+      this.weapons.getIsReloading(),
+      this.weapons.getReloadProgress(),
+    );
     this.hud.drawMinimap(
       { x: this.player.position.x, z: this.player.position.z },
       this.player.yaw,
       [],
-      this.jobs.getMarkers(),
+      [...this.jobs.getMarkers(), ...this.shops.getMarkers()],
     );
 
     // Input flush

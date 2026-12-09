@@ -54,6 +54,7 @@ export class Vehicle {
   private physics: Physics;
 
   private speed = 0;
+  get currentSpeed(): number { return this.speed; }
   private steerAngle = 0;
   private _fwd = new Vector3();
   private _vel = new Vector3();
