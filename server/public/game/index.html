@@ -1,20 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
-    <title>LEONIDA</title>
-    <link rel="icon" href="data:," />
-    <script type="module" crossorigin src="./assets/index-BfXHXQpe.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DHLdEHue.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Black Russia</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0a; }
+      #game { display: block; width: 100%; height: 100%; touch-action: none; }
+      #ui { position: fixed; inset: 0; pointer-events: none; }
+      #ui > * { pointer-events: auto; }
+    </style>
+    <script type="module" crossorigin src="./assets/index-CsrpNs6P.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/rapier-CmCQmZC_.js">
+    <link rel="modulepreload" crossorigin href="./assets/three-3Rc5g40s.js">
   </head>
   <body>
     <canvas id="game"></canvas>
     <div id="ui"></div>
-    <div id="fade"></div>
-    <div id="perf" hidden></div>
   </body>
 </html>
