@@ -19,7 +19,10 @@ import {
   VEHICLE_ENTER_DIST,
 } from '../constants';
 import type { Input } from '../input/Input';
+import { Character } from './Character';
 import type { Vehicle } from './Vehicle';
+
+const CHARACTER_SKIN = 'characters/character-a.glb';
 
 export class Player {
   mesh: Group;
@@ -42,9 +45,13 @@ export class Player {
   private _rightArmPivot!: Group;
   private _walkCycle = 0;
   private _moving = false;
+  private _speed = 0;
+  /** Animated GLB person; null when the model isn't loaded and the block-built fallback is used. */
+  character: Character | null = null;
 
   constructor(scene: Scene, physics: Physics) {
-    this.mesh = this.buildMesh();
+    this.character = Character.create(CHARACTER_SKIN);
+    this.mesh = this.character ? this.character.root : this.buildMesh();
     scene.add(this.mesh);
 
     this.body = physics.createKinematicCapsule(
@@ -179,6 +186,7 @@ export class Player {
     const speed  = PLAYER_SPEED * (sprint ? PLAYER_SPRINT_MULT : 1);
 
     this._moving = moveX !== 0 || moveZ !== 0;
+    this._speed = this._moving ? speed : 0;
 
     if (!this.onGround) {
       this.verticalVelocity += GRAVITY * dt;
@@ -226,7 +234,17 @@ export class Player {
   }
 
   private updateMesh(dt = 0) {
-    this.mesh.position.copy(this.position);
+    // The capsule is centred on `position`; the model's feet are at its local y = 0.
+    this.mesh.position.set(this.position.x, this.position.y - PLAYER_HEIGHT / 2, this.position.z);
+
+    if (this.character) {
+      // Movement yaw points the player along (-sin, -cos); the model faces +Z.
+      this.mesh.rotation.y = this.yaw + Math.PI;
+      this.character.locomote(this._speed);
+      this.character.update(dt);
+      return;
+    }
+
     this._tmpQ.setFromAxisAngle(new Vector3(0, 1, 0), this.yaw);
     this.mesh.quaternion.copy(this._tmpQ);
 

@@ -7,6 +7,7 @@ import {
   Scene,
   Vector3,
 } from 'three';
+import { Character, characterModelFor } from '../entities/Character';
 import type { Player } from '../entities/Player';
 import type { Wanted } from './Wanted';
 import { WORLD_SIZE } from '../constants';
@@ -38,6 +39,7 @@ interface NPCData {
   lLeg: Group; rLeg: Group;
   lArm: Group; rArm: Group;
   meshes: Mesh[];
+  character: Character | null;
 }
 
 function mk(w: number, h: number, d: number, color: number): Mesh {
@@ -97,7 +99,10 @@ export class NPCSystem {
 
   private spawn(seed: number): void {
     const pos = spawnPos(seed);
-    const { group, lLeg, rLeg, lArm, rArm, meshes } = buildNPCMesh();
+    const character = Character.create(characterModelFor(seed * 7919 + 13));
+    const { group, lLeg, rLeg, lArm, rArm, meshes } = character
+      ? { group: character.root, lLeg: new Group(), rLeg: new Group(), lArm: new Group(), rArm: new Group(), meshes: character.meshes }
+      : buildNPCMesh();
     group.position.copy(pos);
     this.scene.add(group);
 
@@ -108,13 +113,14 @@ export class NPCSystem {
       group, pos: pos.clone(), targetPos: target, walkCycle: rng(seed) * Math.PI * 2,
       speed: baseSpeed, baseSpeed, health: 100, dead: false, deadTimer: 0,
       moving: true, waitTimer: 0, homePos: pos.clone(),
-      lLeg, rLeg, lArm, rArm, meshes,
+      lLeg, rLeg, lArm, rArm, meshes, character,
     });
   }
 
   update(dt: number, player: Player, wanted: Wanted): void {
     for (const npc of this.npcs) {
       if (npc.dead) {
+        npc.character?.update(dt);
         npc.deadTimer -= dt;
         if (npc.deadTimer <= 0) this.removeNPC(npc);
         continue;
@@ -169,6 +175,11 @@ export class NPCSystem {
   }
 
   private animateWalk(dt: number, npc: NPCData): void {
+    if (npc.character) {
+      npc.character.locomote(npc.moving ? npc.speed : 0);
+      npc.character.update(dt);
+      return;
+    }
     if (npc.moving) {
       npc.walkCycle += dt * 7;
       const swing = Math.sin(npc.walkCycle) * 0.4;
@@ -201,6 +212,10 @@ export class NPCSystem {
   private killNPC(npc: NPCData): void {
     npc.dead = true;
     npc.deadTimer = 3;
+    if (npc.character) {
+      npc.character.playOnce('die');
+      return;
+    }
     npc.group.rotation.z = Math.PI / 2;
     npc.group.position.y = 0.3;
   }

@@ -10,10 +10,11 @@ import {
   SpriteMaterial,
   Vector3,
 } from 'three';
+import { Character, characterModelFor } from '../entities/Character';
 import type { Player } from '../entities/Player';
 import type { HUD } from '../ui/HUD';
 import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, SaveState } from '../protocol';
-import { SERVER_DEFAULT, NETWORK_SYNC_HZ } from '../constants';
+import { NETWORK_SYNC_HZ, PLAYER_HEIGHT, SERVER_DEFAULT } from '../constants';
 
 interface RemotePlayerData {
   id: string;
@@ -48,11 +49,30 @@ class RemotePlayer {
   position = new Vector3();
   targetPosition = new Vector3();
   username: string;
+  private character: Character | null;
+  private label: Sprite | null = null;
+  private speed = 0;
 
   constructor(username: string, scene: Scene) {
     this.username = username;
-    this.mesh = this.build();
+    this.character = Character.create(characterModelFor(username));
+    this.mesh = this.character ? this.buildPerson(this.character) : this.build();
     scene.add(this.mesh);
+  }
+
+  private buildPerson(character: Character): Group {
+    this.label = makeNameLabel(this.username);
+    this.label.position.y = 2.3;
+    // The label must not turn with the person, so it hangs off a separate pivot at the same spot.
+    const g = new Group();
+    g.add(character.root, this.label);
+    return g;
+  }
+
+  /** Server yaw follows the local player convention; the model faces +Z. */
+  setYaw(yaw: number) {
+    if (this.character) this.character.root.rotation.y = yaw + Math.PI;
+    else this.mesh.rotation.y = yaw;
   }
 
   private build(): Group {
@@ -76,14 +96,28 @@ class RemotePlayer {
   }
 
   update(dt: number) {
+    const px = this.position.x;
+    const pz = this.position.z;
     this.position.lerp(this.targetPosition, Math.min(1, 10 * dt));
-    this.mesh.position.copy(this.position);
+
+    if (this.character) {
+      // Animate from how fast the person is actually moving on screen.
+      const inst = dt > 0 ? Math.hypot(this.position.x - px, this.position.z - pz) / dt : 0;
+      this.speed += (inst - this.speed) * Math.min(1, 8 * dt);
+      this.mesh.position.set(this.position.x, this.position.y - PLAYER_HEIGHT / 2, this.position.z);
+      this.character.locomote(this.speed);
+      this.character.update(dt);
+    } else {
+      this.mesh.position.copy(this.position);
+    }
   }
 
   dispose(scene: Scene) {
     scene.remove(this.mesh);
+    // Model geometry and materials are shared between instances, so only the box fallback owns its own.
+    const ownsMeshes = !this.character;
     this.mesh.traverse((obj) => {
-      if (obj instanceof Mesh) {
+      if (obj instanceof Mesh && ownsMeshes) {
         obj.geometry.dispose();
         (obj.material as MeshLambertMaterial).dispose();
       } else if (obj instanceof Sprite) {
@@ -167,7 +201,7 @@ export class Network {
       const rp = this.remotePlayers.get(p.id);
       if (!rp) return;
       rp.targetPosition.set(p.position.x, p.position.y, p.position.z);
-      if (p.yaw !== undefined) rp.mesh.rotation.y = p.yaw;
+      if (p.yaw !== undefined) rp.setYaw(p.yaw);
     });
 
     socket.on('player_left', (p: { id: string }) => {
