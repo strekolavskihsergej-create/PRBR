@@ -11,7 +11,7 @@ function defaults(raw) {
     passwordHash: null, passwordSalt: null, tokenHash: null,
     position: { x: 0, y: 0, z: 0 }, hasPosition: false,
     money: 5000, health: 100, armor: 0,
-    weapons: { pistol: 0, uzi: 0 }, currentWeapon: 'fist', faction: 'civilian', skin: '',
+    weapons: { pistol: 0, uzi: 0 }, currentWeapon: 'fist', faction: 'civilian', skin: '', gang: '', gangLower: '', jobsDone: 0, arrests: 0,
     inventory: [], createdAt: new Date().toISOString(), lastLogin: null
   };
   const out = { ...d, ...raw };
@@ -76,8 +76,31 @@ const Player = {
   },
   async updateOne(q, update) {
     const raw = store.find((r) => r._id === idOf(q._id));
-    if (raw) applySet(raw, update.$set);
+    if (raw) {
+      if (update.$set) applySet(raw, update.$set);
+      for (const [k, v] of Object.entries(update.$inc || {})) raw[k] = (raw[k] || 0) + v;
+    }
     return { acknowledged: true };
+  },
+  async countDocuments(q) {
+    return store.filter((r) => Object.entries(q).every(([k, v]) => r[k] === v)).length;
+  },
+  // Just enough of Query: find(filter with $gt).sort().limit().select(), awaitable.
+  find(q = {}) {
+    let docs = store
+      .map((r) => defaults(clone(r)))
+      .filter((r) => Object.entries(q).every(([k, v]) => (v && v.$gt !== undefined ? r[k] > v.$gt : r[k] === v)));
+    const query = {
+      sort(spec) {
+        const [[k, dir]] = Object.entries(spec);
+        docs = docs.sort((a, b) => (a[k] - b[k]) * dir);
+        return query;
+      },
+      limit(n) { docs = docs.slice(0, n); return query; },
+      select() { return query; },
+      then(res, rej) { return Promise.resolve(docs).then(res, rej); }
+    };
+    return query;
   }
 };
 

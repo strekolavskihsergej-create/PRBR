@@ -23,6 +23,10 @@ const playerSchema = new mongoose.Schema({
   currentWeapon: { type: String, default: 'fist' },
   faction: { type: String, default: 'civilian' },
   skin: { type: String, default: '' },
+  gang: { type: String, default: '' },
+  gangLower: { type: String, default: '', index: true },
+  jobsDone: { type: Number, default: 0 },
+  arrests: { type: Number, default: 0 },
   inventory: { type: Array, default: [] },
   createdAt: { type: Date, default: Date.now },
   lastLogin: { type: Date, default: null }

@@ -201,6 +201,52 @@ const once = (s, ev, ms = 1500) => new Promise((res) => {
     const bAgain = await connect();
     r = await ack(bAgain, 'auth', { mode: 'login', username: 'Beta2', password: 'secret2' });
     ok('skin persisted across sessions', r.ok && r.profile.skin === 'k', r.profile);
+
+    // job stats + leaderboards
+    watcher.emit('job_done', { type: 'hack', reward: 100 });
+    watcher.emit('job_done', { type: 'taxi', reward: 999999 });
+    watcher.emit('job_done', { type: 'taxi', reward: 800 });
+    watcher.emit('job_done', { type: 'taxi', reward: 800 }); // too soon after the previous one
+    await sleep(200);
+    r = await ack(watcher, 'leaderboard', {});
+    const jobRow = r.ok && r.board.jobs.find((x) => x.username === 'Gamma3');
+    ok('job stats: bad reports ignored, rate limited, valid one counted', jobRow && jobRow.value === 1, r.board && r.board.jobs);
+    ok('leaderboard lists richest players', r.ok && r.board.money.length > 0 && r.board.money[0].value >= r.board.money[r.board.money.length - 1].value, r.board && r.board.money);
+    ok('arrests ranking shows the police', r.board.arrests.some((x) => x.username === 'Alpha1' && x.value >= 1), r.board.arrests);
+
+    // gangs
+    const chatOf = (sock, pred, ms = 800) => new Promise((resolve) => {
+      const t = setTimeout(() => { sock.off('chat_message', h); resolve(null); }, ms);
+      const h = (m) => { if (pred(m)) { clearTimeout(t); sock.off('chat_message', h); resolve(m); } };
+      sock.on('chat_message', h);
+    });
+    let gp = chatOf(watcher, (m) => m.from === 'Банда' && /создана/.test(m.text));
+    const gs = once(watcher, 'gang_state');
+    watcher.emit('chat', { text: '/gang create Wolves', channel: 'global' });
+    ok('gang created', (await gp) !== null);
+    m = await gs;
+    ok('creator gets gang_state', m && m.gang === 'Wolves', m);
+    gp = chatOf(bAgain, (m2) => m2.from === 'Банда' && /не в банде/.test(m2.text));
+    bAgain.emit('chat', { text: '/gc hello', channel: 'global' });
+    ok('gang chat refused outside a gang', (await gp) !== null);
+    await sleep(5200);
+    gp = chatOf(bAgain, (m2) => m2.from === 'Банда' && /уже есть/.test(m2.text));
+    bAgain.emit('chat', { text: '/gang create wolves', channel: 'global' });
+    ok('gang names are unique (case-insensitive)', (await gp) !== null);
+    await sleep(5200);
+    gp = chatOf(bAgain, (m2) => m2.from === 'Банда' && /вступили/.test(m2.text));
+    bAgain.emit('chat', { text: '/gang join WOLVES', channel: 'global' });
+    ok('joining a gang by name works', (await gp) !== null);
+    const mate = chatOf(watcher, (m2) => m2.channel === 'gang' && m2.from === 'Beta2' && m2.text === 'hi pack');
+    bAgain.emit('chat', { text: '/gc hi pack', channel: 'global' });
+    ok('gang chat reaches gang mates', (await mate) !== null);
+    const outsider = await connect();
+    r = await ack(outsider, 'auth', { mode: 'register', username: 'Delta4', password: 'secret4' });
+    const leak = chatOf(outsider, (m2) => m2.channel === 'gang', 600);
+    await sleep(100);
+    bAgain.emit('chat', { text: '/gc secret', channel: 'global' });
+    ok('gang chat does not leak to outsiders', (await leak) === null);
+    outsider.close();
     bAgain.close();
     watcher.close();
 

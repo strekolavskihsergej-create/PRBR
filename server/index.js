@@ -22,6 +22,14 @@ const WEAPONS = ['fist', 'pistol', 'uzi'];
 const FACTIONS = ['civilian', 'police', 'gang', 'taxi'];
 // Civilian look letters (Kenney character-<letter>.glb); must match CIVILIAN_LETTERS in web/src/factions.ts.
 const SKINS = ['a', 'b', 'c', 'e', 'f', 'i', 'k', 'm', 'p'];
+const JOB_TYPES = ['taxi', 'courier', 'robbery', 'trucker', 'mechanic', 'race'];
+const JOB_MIN_INTERVAL_MS = 8000; // no real job finishes faster than this
+const JOB_REWARD_MAX = 6000;
+const GANG_RE = /^[\wа-яА-ЯёЁ]{3,16}$/u;
+const GANG_MAX_MEMBERS = 30;
+const GANG_ACTION_COOLDOWN_MS = 5000;
+const BOARD_TTL_MS = 30 * 1000;
+const BOARD_SIZE = 10;
 const FACTION_SWITCH_COOLDOWN_MS = 30 * 1000;
 const ARREST_RANGE = 5; // a bit above the 3 m the client asks for, to absorb network lag
 const ARREST_COOLDOWN_MS = 4000;
@@ -100,7 +108,7 @@ function cleanSkin(v) {
 }
 
 function publicEntry(e) {
-  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw, faction: e.faction, wanted: e.wanted, skin: e.skin };
+  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw, faction: e.faction, wanted: e.wanted, skin: e.skin, gang: e.gang };
 }
 
 function profileOf(doc) {
@@ -113,7 +121,9 @@ function profileOf(doc) {
     weapons: { pistol: doc.weapons.pistol, uzi: doc.weapons.uzi },
     currentWeapon: doc.currentWeapon,
     faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian',
-    skin: cleanSkin(doc.skin)
+    skin: cleanSkin(doc.skin),
+    gang: typeof doc.gang === 'string' ? doc.gang : '',
+    stats: { jobsDone: doc.jobsDone || 0, arrests: doc.arrests || 0 }
   };
 }
 
@@ -192,18 +202,95 @@ function parseChat(rawText, rawChannel) {
   text = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   let channel = rawChannel === 'local' ? 'local' : 'global';
 
-  const cmd = /^\/(me|do|l|g)(?:\s+(.*))?$/iu.exec(text);
+  const cmd = /^\/(me|do|l|g|gc)(?:\s+(.*))?$/iu.exec(text);
   if (cmd) {
     const name = cmd[1].toLowerCase();
     text = (cmd[2] || '').trim();
-    channel = name === 'l' ? 'local' : name === 'g' ? 'global' : name;
+    channel = name === 'l' ? 'local' : name === 'g' ? 'global' : name === 'gc' ? 'gang' : name;
   } else if (text.startsWith('/')) {
-    return { error: 'Неизвестная команда. Доступно: /me /do /l /g' };
+    return { error: 'Неизвестная команда. Доступно: /me /do /l /g /gc /gang' };
   }
 
   if (!text) return { ignore: true };
   if (text.length > CHAT_MAX_LEN) text = text.slice(0, CHAT_MAX_LEN);
   return { channel, text };
+}
+
+
+// ── gangs & leaderboards ─────────────────────────────────────────────────────
+
+function sysMessage(socket, text) {
+  socket.emit('chat_message', { channel: 'gang', from: 'Банда', text });
+}
+
+async function setGang(socket, entry, name) {
+  entry.gang = name;
+  if (dbConnected) {
+    try {
+      await Player.updateOne({ _id: entry.playerId }, { $set: { gang: name, gangLower: name.toLowerCase() } });
+    } catch (err) {
+      console.error('Ошибка сохранения банды:', entry.username, err);
+    }
+  }
+  boardCache.at = 0;
+  socket.emit('gang_state', { gang: name });
+  socket.to(WORLD_ROOM).emit('player_gang', { id: socket.id, gang: name });
+}
+
+async function handleGangCommand(socket, entry, sub, arg) {
+  const now = Date.now();
+  if (sub && sub !== 'info' && now - entry.lastGangAction < GANG_ACTION_COOLDOWN_MS) {
+    return sysMessage(socket, 'Подождите несколько секунд');
+  }
+  if (sub === 'create' || sub === 'join') {
+    if (entry.gang) return sysMessage(socket, `Вы уже в банде «${entry.gang}». Сначала /gang leave`);
+    if (!GANG_RE.test(arg)) return sysMessage(socket, 'Название банды: 3-16 символов, буквы, цифры и _');
+    entry.lastGangAction = now;
+    const lower = arg.toLowerCase();
+    if (!dbConnected) return sysMessage(socket, 'База данных недоступна');
+    const members = await Player.countDocuments({ gangLower: lower });
+    if (sub === 'create') {
+      if (members > 0) return sysMessage(socket, 'Банда с таким названием уже есть');
+      await setGang(socket, entry, arg);
+      return sysMessage(socket, `Банда «${arg}» создана. Пригласите друзей: /gang join ${arg}. Чат банды: /gc текст`);
+    }
+    if (members === 0) return sysMessage(socket, 'Такой банды нет. Создать: /gang create Название');
+    if (members >= GANG_MAX_MEMBERS) return sysMessage(socket, 'В банде нет мест');
+    const doc = await Player.findOne({ gangLower: lower });
+    const name = doc && doc.gang ? doc.gang : arg;
+    await setGang(socket, entry, name);
+    return sysMessage(socket, `Вы вступили в банду «${name}». Чат банды: /gc текст`);
+  }
+  if (sub === 'leave') {
+    if (!entry.gang) return sysMessage(socket, 'Вы не состоите в банде');
+    entry.lastGangAction = now;
+    const old = entry.gang;
+    await setGang(socket, entry, '');
+    return sysMessage(socket, `Вы покинули банду «${old}»`);
+  }
+  if (!entry.gang) {
+    return sysMessage(socket, 'Вы не в банде. /gang create Название — создать, /gang join Название — вступить');
+  }
+  const mates = [];
+  for (const other of online.values()) if (other.gang === entry.gang) mates.push(other.username);
+  sysMessage(socket, `Банда «${entry.gang}». Онлайн (${mates.length}): ${mates.join(', ')}. Чат: /gc текст, выйти: /gang leave`);
+}
+
+const boardCache = { at: 0, data: null };
+
+async function topBy(field) {
+  const docs = await Player.find({ [field]: { $gt: 0 } }).sort({ [field]: -1 }).limit(BOARD_SIZE).select('username ' + field);
+  return docs.map((d) => ({ username: d.username, value: d[field] }));
+}
+
+async function buildBoard() {
+  if (boardCache.data && Date.now() - boardCache.at < BOARD_TTL_MS) return boardCache.data;
+  const data = dbConnected
+    ? { money: await topBy('money'), jobs: await topBy('jobsDone'), arrests: await topBy('arrests') }
+    : { money: [], jobs: [], arrests: [] };
+  boardCache.at = Date.now();
+  boardCache.data = data;
+  return data;
 }
 
 // ── sockets ──────────────────────────────────────────────────────────────────
@@ -308,6 +395,9 @@ io.on('connection', (socket) => {
         yaw: 0,
         faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian',
         skin: cleanSkin(doc.skin),
+        gang: typeof doc.gang === 'string' ? doc.gang : '',
+        lastJob: 0,
+        lastGangAction: 0,
         wanted: 0,
         lastFactionSwitch: 0,
         lastArrest: 0,
@@ -408,6 +498,36 @@ io.on('connection', (socket) => {
     reply({ ok: true, skin });
   });
 
+  // Reported by the client when a job is finished. The payout itself is client-side like all money;
+  // the server only counts it for the rankings, with a rate limit and a cap against absurd values.
+  socket.on('job_done', async (data) => {
+    const entry = online.get(socket.id);
+    if (!entry || !data || !JOB_TYPES.includes(data.type)) return;
+    const reward = data.reward;
+    if (!Number.isInteger(reward) || reward < 0 || reward > JOB_REWARD_MAX) return;
+    const now = Date.now();
+    if (now - entry.lastJob < JOB_MIN_INTERVAL_MS) return;
+    entry.lastJob = now;
+    if (dbConnected) {
+      try {
+        await Player.updateOne({ _id: entry.playerId }, { $inc: { jobsDone: 1 } });
+      } catch (err) {
+        console.error('Ошибка учёта работы:', entry.username, err);
+      }
+    }
+  });
+
+  socket.on('leaderboard', async (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!online.get(socket.id)) return reply(fail('not_authed', 'Сначала войдите в аккаунт'));
+    try {
+      reply({ ok: true, board: await buildBoard() });
+    } catch (err) {
+      console.error('Ошибка рейтинга:', err);
+      reply(fail('board_failed', 'Не удалось загрузить рейтинг'));
+    }
+  });
+
   socket.on('arrest', (data) => {
     const entry = online.get(socket.id);
     if (!entry || entry.faction !== 'police') return;
@@ -428,6 +548,9 @@ io.on('connection', (socket) => {
 
     const reward = ARREST_REWARD_PER_STAR * target.wanted;
     entry.lastArrest = now;
+    if (dbConnected) {
+      Player.updateOne({ _id: entry.playerId }, { $inc: { arrests: 1 } }).catch((err) => console.error('Ошибка учёта ареста:', err));
+    }
     target.arrestedAt = now;
     target.wanted = 0;
 
@@ -447,11 +570,22 @@ io.on('connection', (socket) => {
       return socket.emit('error_message', { code: 'chat_rate', message: 'Слишком часто, подождите' });
     }
 
+    const gm = /^\/gang(?:\s+(\S+))?(?:\s+(\S+))?\s*$/iu.exec(data && typeof data.text === 'string' ? data.text.trim() : '');
+    if (gm) {
+      handleGangCommand(socket, entry, (gm[1] || '').toLowerCase(), gm[2] || '').catch((err) => console.error('gang:', err));
+      return;
+    }
+
     const parsed = parseChat(data && data.text, data && data.channel);
     if (parsed.ignore) return;
     if (parsed.error) return socket.emit('error_message', { code: 'chat_command', message: parsed.error });
 
     const message = { channel: parsed.channel, from: entry.username, text: parsed.text };
+    if (parsed.channel === 'gang') {
+      if (!entry.gang) return sysMessage(socket, 'Вы не в банде. /gang create Название');
+      for (const [sid, other] of online) if (other.gang === entry.gang) io.to(sid).emit('chat_message', message);
+      return;
+    }
     if (parsed.channel === 'global') {
       io.to(WORLD_ROOM).emit('chat_message', message);
       return;

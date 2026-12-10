@@ -14,7 +14,7 @@ import { Character } from '../entities/Character';
 import { FACTIONS, type FactionId, isFaction, skinFor } from '../factions';
 import type { Player } from '../entities/Player';
 import type { HUD } from '../ui/HUD';
-import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, FactionResult, SaveState, SkinResult } from '../protocol';
+import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, BoardResult, FactionResult, SaveState, SkinResult } from '../protocol';
 import { NETWORK_SYNC_HZ, PLAYER_HEIGHT, SERVER_DEFAULT } from '../constants';
 
 interface RemotePlayerData {
@@ -24,6 +24,7 @@ interface RemotePlayerData {
   yaw?: number;
   faction?: FactionId;
   skin?: string;
+  gang?: string;
   wanted?: number;
 }
 
@@ -55,8 +56,8 @@ class NameTag {
     this.draw('civilian', 0);
   }
 
-  draw(faction: FactionId, wanted: number) {
-    const key = faction + ':' + wanted;
+  draw(faction: FactionId, wanted: number, gang = '') {
+    const key = faction + ':' + wanted + ':' + gang;
     if (key === this.key) return;
     this.key = key;
     const def = FACTIONS[faction];
@@ -68,7 +69,8 @@ class NameTag {
     ctx.textBaseline = 'middle';
     ctx.font = '700 28px Arial, sans-serif';
     ctx.fillStyle = def.color;
-    ctx.fillText(faction === 'civilian' ? this.name : `${def.emoji} ${this.name}`, 128, 53, 232);
+    const label = (gang ? `[${gang}] ` : '') + (faction === 'civilian' ? this.name : `${def.emoji} ${this.name}`);
+    ctx.fillText(label, 128, 53, 232);
     if (wanted > 0) {
       ctx.font = '700 22px Arial, sans-serif';
       ctx.fillStyle = '#ff3b3b';
@@ -90,6 +92,7 @@ class RemotePlayer {
   username: string;
   faction: FactionId = 'civilian';
   skin = '';
+  gang = '';
   wanted = 0;
   private character: Character | null;
   private tag: NameTag;
@@ -122,11 +125,17 @@ class RemotePlayer {
     const roleChanged = faction !== this.faction;
     this.faction = faction;
     this.wanted = wanted;
-    this.tag.draw(faction, wanted);
+    this.tag.draw(faction, wanted, this.gang);
     if (!roleChanged || !this.character) return;
 
     // New uniform: swap the model, keep the pose of the old one.
     this.refreshModel();
+  }
+
+  setGang(gang: string) {
+    if (gang === this.gang) return;
+    this.gang = gang;
+    this.tag.draw(this.faction, this.wanted, gang);
   }
 
   setLook(skin: string) {
@@ -213,6 +222,7 @@ export class Network {
   onChat: ((msg: ChatMessage) => void) | null = null;
   onSessionLost: (() => void) | null = null;
   onArrested: ((by: string, fine: number) => void) | null = null;
+  onGangState: ((gang: string) => void) | null = null;
   onArrestOk: ((target: string, reward: number) => void) | null = null;
   /** Current wanted level, sent along with the position so police can see who to chase. */
   wantedLevel: () => number = () => 0;
@@ -275,8 +285,15 @@ export class Network {
       rp.targetPosition.set(p.position.x, p.position.y, p.position.z);
       if (p.yaw !== undefined) rp.setYaw(p.yaw);
       if (typeof p.skin === 'string') rp.setLook(p.skin);
+      if (typeof p.gang === 'string') rp.setGang(p.gang);
       if (isFaction(p.faction)) rp.setRole(p.faction, p.wanted ?? 0);
     });
+
+    socket.on('player_gang', (p: { id: string; gang: string }) => {
+      this.remotePlayers.get(p.id)?.setGang(typeof p.gang === 'string' ? p.gang : '');
+    });
+
+    socket.on('gang_state', (p: { gang: string }) => this.onGangState?.(typeof p.gang === 'string' ? p.gang : ''));
 
     socket.on('player_skin', (p: { id: string; skin: string }) => {
       this.remotePlayers.get(p.id)?.setLook(typeof p.skin === 'string' ? p.skin : '');
@@ -454,6 +471,24 @@ export class Network {
     this.clearRemotePlayers();
   }
 
+  /** Tells the server a job was finished (for the rankings; the payout itself is local). */
+  reportJob(type: string, reward: number) {
+    if (!this.socket || !this.isAuthed) return;
+    this.socket.emit('job_done', { type, reward });
+  }
+
+  async getLeaderboard(): Promise<BoardResult> {
+    const socket = this.socket;
+    if (!socket || !this.isAuthed) return { ok: false, code: 'offline', message: 'Нет связи с сервером' };
+    return new Promise<BoardResult>((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, code: 'timeout', message: 'Сервер не отвечает' }), 8000);
+      socket.emit('leaderboard', {}, (r: BoardResult) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
+  }
+
   async setSkin(skin: string): Promise<SkinResult> {
     const socket = this.socket;
     if (!socket || !this.isAuthed) return { ok: false, code: 'offline', message: 'Нет связи с сервером' };
@@ -475,6 +510,7 @@ export class Network {
     if (this.remotePlayers.has(data.id)) return;
     const rp = new RemotePlayer(data.username, this.scene);
     if (typeof data.skin === 'string') rp.setLook(data.skin);
+    if (typeof data.gang === 'string') rp.setGang(data.gang);
     if (isFaction(data.faction)) rp.setRole(data.faction, data.wanted ?? 0);
     rp.targetPosition.set(data.position.x, data.position.y, data.position.z);
     rp.position.copy(rp.targetPosition);

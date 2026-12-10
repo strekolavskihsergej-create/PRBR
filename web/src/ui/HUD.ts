@@ -39,6 +39,7 @@ export class HUD {
   private chatInput!: HTMLInputElement;
   private chatChannel: 'global' | 'local' = 'global';
   private chatEnabled = false;
+  onBoardOpen: (() => void) | null = null;
   onChatSend: ((text: string, channel: 'global' | 'local') => void) | null = null;
   onJobSelect: ((type: JobType) => void) | null = null;
   private notifications: Notif[] = [];
@@ -234,6 +235,19 @@ export class HUD {
       .chat-line.local .chat-tag { color:#9be39b; }
       .chat-line.me { color:#d3a6ff;font-style:italic; }
       .chat-line.do { color:#ffc27a;font-style:italic; }
+      .chat-line.gang { color:#ff9a9a; }
+      #hud-board { pointer-events:auto;margin-top:4px;background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.25);
+        border-radius:8px;font:700 12px Arial,sans-serif;padding:3px 8px;cursor:pointer; }
+      .board-tabs { display:flex;gap:4px;margin-bottom:8px; }
+      .board-tab { flex:1;background:#262640;color:#aab;border:none;border-radius:7px;font:700 11px Arial,sans-serif;padding:6px 2px;cursor:pointer; }
+      .board-tab.on { background:#3a6bff;color:#fff; }
+      .board-row { display:flex;gap:8px;align-items:center;background:#262640;border-radius:8px;padding:7px 10px;margin-bottom:5px;
+        color:#ddd;font:400 12px Arial,sans-serif; }
+      .board-row.me { outline:1px solid #ffcc44; }
+      .board-pos { width:22px;color:#ffcc44;font-weight:700; }
+      .board-name { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+      .board-val { color:#9fd; font-weight:700; }
+      .board-empty { color:#889;font:400 12px Arial,sans-serif;text-align:center;padding:14px 0; }
       #chat-bar { display:none;gap:4px;pointer-events:auto; }
       #chat.open #chat-bar { display:flex; }
       #chat.open #chat-open { display:none; }
@@ -254,6 +268,7 @@ export class HUD {
         <div id="health-bar"><div id="health-fill" style="width:100%"></div></div>
         <div id="hud-online">0 онлайн</div>
         <div id="hud-role"></div>
+        <button type="button" id="hud-board">🏆 Рейтинг</button>
       </div>
       <div>
         <div id="hud-wanted">
@@ -268,6 +283,7 @@ export class HUD {
     this.moneyEl = document.getElementById('hud-money')!;
     this.onlineEl = document.getElementById('hud-online')!;
     this.roleEl = document.getElementById('hud-role')!;
+    document.getElementById('hud-board')!.addEventListener('click', () => this.onBoardOpen?.());
 
     // ── MINIMAP ──────────────────────────────────────────────────────────
     const mapWrap = document.createElement('div');
@@ -474,7 +490,7 @@ export class HUD {
     } else {
       const tag = document.createElement('span');
       tag.className = 'chat-tag';
-      tag.textContent = msg.channel === 'global' ? '[Общий] ' : '[Рядом] ';
+      tag.textContent = msg.channel === 'global' ? '[Общий] ' : msg.channel === 'gang' ? '[Банда] ' : '[Рядом] ';
       line.append(tag, document.createTextNode(`${msg.from}: ${msg.text}`));
     }
     this.chatLog.appendChild(line);
@@ -511,7 +527,7 @@ export class HUD {
       <div id="chat-log"></div>
       <div id="chat-bar">
         <button type="button" id="chat-channel">Общий</button>
-        <input id="chat-input" maxlength="200" placeholder="Сообщение… (/me /do)" autocomplete="off" />
+        <input id="chat-input" maxlength="200" placeholder="Сообщение… (/me /do /gc /gang)" autocomplete="off" />
         <button type="button" id="chat-send">➤</button>
         <button type="button" id="chat-close">✕</button>
       </div>
@@ -849,6 +865,55 @@ export class HUD {
         onBuy(idx);
         setTimeout(() => { btn.disabled = !!item.disabled; }, 500);
       });
+      box.appendChild(row);
+    });
+    const closeBtn = document.createElement('button');
+    closeBtn.id = 'shop-close';
+    closeBtn.textContent = 'Закрыть';
+    closeBtn.addEventListener('click', () => this.hideShopModal());
+    box.appendChild(closeBtn);
+    this.shopOverlay.classList.add('active');
+  }
+
+  /** Rankings window: one tab per list, `me` is highlighted. */
+  showBoard(
+    tabs: { label: string; rows: { username: string; value: string }[] }[],
+    me: string,
+    active = 0,
+  ): void {
+    const box = this.shopOverlay.querySelector('#shop-box')!;
+    box.innerHTML = '<div id="shop-title">🏆 Рейтинг</div>';
+    const bar = document.createElement('div');
+    bar.className = 'board-tabs';
+    tabs.forEach((t, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'board-tab' + (i === active ? ' on' : '');
+      b.textContent = t.label;
+      b.addEventListener('click', () => this.showBoard(tabs, me, i));
+      bar.appendChild(b);
+    });
+    box.appendChild(bar);
+    const rows = tabs[active].rows;
+    if (!rows.length) {
+      const e = document.createElement('div');
+      e.className = 'board-empty';
+      e.textContent = 'Пока пусто';
+      box.appendChild(e);
+    }
+    rows.forEach((r, i) => {
+      const row = document.createElement('div');
+      row.className = 'board-row' + (r.username === me ? ' me' : '');
+      const pos = document.createElement('span');
+      pos.className = 'board-pos';
+      pos.textContent = String(i + 1);
+      const name = document.createElement('span');
+      name.className = 'board-name';
+      name.textContent = r.username; // textContent: names are user input
+      const val = document.createElement('span');
+      val.className = 'board-val';
+      val.textContent = r.value;
+      row.append(pos, name, val);
       box.appendChild(row);
     });
     const closeBtn = document.createElement('button');

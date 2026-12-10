@@ -23,6 +23,9 @@ export interface Profile {
   faction: FactionId;
   /** Chosen civilian look (a letter from CIVILIAN_LETTERS), '' for the default one. */
   skin: string;
+  /** Gang name, '' when not in one. */
+  gang: string;
+  stats: { jobsDone: number; arrests: number };
 }
 
 export interface SaveState {
@@ -42,7 +45,7 @@ export type AuthResult =
   | { ok: true; token: string | null; profile: Profile }
   | { ok: false; code: string; message: string };
 
-export type ChatChannel = 'global' | 'local' | 'me' | 'do';
+export type ChatChannel = 'global' | 'local' | 'me' | 'do' | 'gang';
 
 export interface ChatMessage {
   channel: ChatChannel;
@@ -53,3 +56,7 @@ export interface ChatMessage {
 export type FactionResult = { ok: true; faction: FactionId } | { ok: false; code: string; message: string };
 
 export type SkinResult = { ok: true; skin: string } | { ok: false; code: string; message: string };
+
+export interface BoardRow { username: string; value: number }
+export interface Leaderboard { money: BoardRow[]; jobs: BoardRow[]; arrests: BoardRow[] }
+export type BoardResult = { ok: true; board: Leaderboard } | { ok: false; code: string; message: string };

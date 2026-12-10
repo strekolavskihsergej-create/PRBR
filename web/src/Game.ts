@@ -55,6 +55,7 @@ export class Game {
   wardrobe!: Wardrobe;
   /** Saved civilian look ('' = never changed). */
   private skin = '';
+  private gang = '';
   dayNight!: DayNight;
   npcSystem!: NPCSystem;
   weapons!: WeaponSystem;
@@ -152,6 +153,12 @@ export class Game {
       this.economy.add(reward, `Задержание: ${target}`);
       this.hud.showNotification(`👮 ${target} задержан`, 'success');
     };
+    this.jobs.onComplete = (type, reward) => this.network.reportJob(type, reward);
+    this.network.onGangState = (gang) => {
+      this.gang = gang;
+      this.refreshRoleLabel();
+    };
+    this.hud.onBoardOpen = () => void this.openBoard();
     this.jobs.rewardBonus = (type) => (type === 'taxi' && this.faction === 'taxi' ? 1.5 : type === 'robbery' && this.faction === 'gang' ? 1.3 : 1);
 
     // NPC, weapons, shops
@@ -217,6 +224,7 @@ export class Game {
   private applyProfile(p: Profile) {
     this.username = p.username;
     this.skin = p.skin ?? '';
+    this.gang = p.gang ?? '';
     this.applyFaction(isFaction(p.faction) ? p.faction : 'civilian', false);
     this.economy.money = p.money;
     this._prevMoney = this.economy.money;
@@ -238,6 +246,30 @@ export class Game {
       return;
     }
     this.applyFaction(res.faction, true);
+  }
+
+  private refreshRoleLabel() {
+    const def = FACTIONS[this.faction];
+    this.hud.setRole(`${def.emoji} ${def.name}${this.gang ? ` · [${this.gang}]` : ''}`, def.color);
+  }
+
+  private async openBoard() {
+    const res = await this.network.getLeaderboard();
+    if (!res.ok) {
+      this.hud.showNotification(res.message, 'error', 3000);
+      return;
+    }
+    const b = res.board;
+    const fmt = (rows: { username: string; value: number }[], unit: string) =>
+      rows.map((r) => ({ username: r.username, value: `${unit === '₽' ? '₽' : ''}${r.value.toLocaleString('ru-RU')}${unit === '₽' ? '' : ' ' + unit}` }));
+    this.hud.showBoard(
+      [
+        { label: '💰 Богатые', rows: fmt(b.money, '₽') },
+        { label: '💼 Работы', rows: fmt(b.jobs, 'раз') },
+        { label: '👮 Аресты', rows: fmt(b.arrests, 'раз') },
+      ],
+      this.username,
+    );
   }
 
   private async chooseSkin(letter: string) {
@@ -267,7 +299,7 @@ export class Game {
     const def = FACTIONS[id];
     this.faction = id;
     this.player.setSkin(skinFor(id, this.username, this.skin));
-    this.hud.setRole(`${def.emoji} ${def.name}`, def.color);
+    this.refreshRoleLabel();
     this.wanted.setEnabled(id !== 'police');
     this.police.clear();
     if (!announce) return;
