@@ -20,12 +20,15 @@ import { DayNight } from './systems/DayNight';
 import { NPCSystem } from './systems/NPC';
 import { WeaponSystem } from './systems/WeaponSystem';
 import { Shops } from './systems/Shops';
+import { Hall } from './systems/Hall';
+import { PoliceSystem } from './systems/Police';
 import { Input } from './input/Input';
 import { HUD } from './ui/HUD';
 import { preloadModels } from './assets/Models';
 import { CHARACTER_MODELS } from './entities/Character';
 import { CAR_MODELS } from './entities/Vehicle';
 import { Physics } from './physics/Physics';
+import { FACTIONS, type FactionId, HALL_POS, isFaction, skinFor } from './factions';
 import type { Profile } from './protocol';
 import { clearSession, loadSession, saveSession } from './session';
 import { GRAVITY } from './constants';
@@ -50,10 +53,15 @@ export class Game {
   npcSystem!: NPCSystem;
   weapons!: WeaponSystem;
   shops!: Shops;
+  hall!: Hall;
+  police!: PoliceSystem;
   input!: Input;
   hud!: HUD;
   private _prevMoney = 0;
   private _saveTimer = 0;
+  faction: FactionId = 'civilian';
+  private username = '';
+  private bustGrace = 0;
 
   constructor() {
     const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -131,11 +139,20 @@ export class Game {
       this.promptLogin();
     };
     this.hud.onChatSend = (text, channel) => this.network.sendChat(text, channel);
+    this.network.wantedLevel = () => this.wanted.level;
+    this.network.onArrested = (by, fine) => this.bust(fine, `вас задержал ${by}`, true);
+    this.network.onArrestOk = (target, reward) => {
+      this.economy.add(reward, `Задержание: ${target}`);
+      this.hud.showNotification(`👮 ${target} задержан`, 'success');
+    };
+    this.jobs.rewardBonus = (type) => (type === 'taxi' && this.faction === 'taxi' ? 1.5 : type === 'robbery' && this.faction === 'gang' ? 1.3 : 1);
 
     // NPC, weapons, shops
     this.npcSystem = new NPCSystem(this.scene);
     this.weapons = new WeaponSystem();
     this.shops = new Shops(this.scene);
+    this.hall = new Hall(this.scene);
+    this.police = new PoliceSystem(this.scene);
     this._prevMoney = this.economy.money;
 
     // Progress is flushed when the app goes to the background, not only on the timer.
@@ -190,6 +207,8 @@ export class Game {
   }
 
   private applyProfile(p: Profile) {
+    this.username = p.username;
+    this.applyFaction(isFaction(p.faction) ? p.faction : 'civilian', false);
     this.economy.money = p.money;
     this._prevMoney = this.economy.money;
     this.player.health = p.health;
@@ -200,6 +219,63 @@ export class Game {
       this.player.body.setNextKinematicTranslation({ x, y: y + 0.3, z });
       this.player.position.set(x, y + 0.3, z);
     }
+  }
+
+  private async chooseFaction(id: FactionId) {
+    if (id === this.faction) return;
+    const res = await this.network.setFaction(id);
+    if (!res.ok) {
+      this.hud.showNotification(res.message, 'error', 4000);
+      return;
+    }
+    this.applyFaction(res.faction, true);
+  }
+
+  /** Puts the role on: uniform, HUD label and rules. `announce` is false when it is merely restored at login. */
+  private applyFaction(id: FactionId, announce: boolean) {
+    const def = FACTIONS[id];
+    this.faction = id;
+    this.player.setSkin(skinFor(id, this.username));
+    this.hud.setRole(`${def.emoji} ${def.name}`, def.color);
+    this.wanted.setEnabled(id !== 'police');
+    this.police.clear();
+    if (!announce) return;
+
+    this.hud.showNotification(`Ваша роль: ${def.emoji} ${def.name}`, 'success', 4000);
+    if (id === 'police' && this.weapons.ammo.pistol < 12) this.weapons.give('pistol', 12 - this.weapons.ammo.pistol);
+  }
+
+  /** Arrest: a fine, the wanted level is wiped and the player is taken to the station by the city hall. */
+  private bust(fine: number, reason: string, force = false) {
+    // The grace period only stops a patrol from re-arresting right after release; a player arrest is already
+    // rate limited by the server.
+    if (this.bustGrace > 0 && !force) return;
+    this.bustGrace = 8;
+    if (this.player.isInVehicle) this.player.exitVehicle();
+
+    const paid = Math.min(Math.floor(this.economy.money), Math.max(0, Math.floor(fine)));
+    this.economy.money -= paid;
+    this.wanted.reset();
+    this.police.clear();
+    this.player.teleport(HALL_POS.x + 6, 1.2, HALL_POS.z + 6);
+    this.player.health = Math.max(this.player.health, 50);
+    this.hud.showNotification(`🚔 ${reason[0].toUpperCase()}${reason.slice(1)}. Штраф ₽${paid.toLocaleString('ru-RU')}`, 'error', 6000);
+  }
+
+  /** Police players: walk up to a wanted player and press E. */
+  private updateArrestPrompt(): boolean {
+    const near = this.faction === 'police' && !this.player.isInVehicle && !this.hud.isShopOpen()
+      ? this.network.getRemotePlayers()
+          .filter((r) => r.wanted > 0 && Math.hypot(r.position.x - this.player.position.x, r.position.z - this.player.position.z) < 3)
+          .sort((a, b) => b.wanted - a.wanted)[0]
+      : undefined;
+    if (!near) {
+      this.hud.hideActionHint();
+      return false;
+    }
+    this.hud.showActionHint(`E — Арестовать ${near.username} ${'★'.repeat(near.wanted)}`);
+    if (this.input.justPressed('action')) this.network.sendArrest(near.id);
+    return true;
   }
 
   private saveProgress() {
@@ -240,14 +316,22 @@ export class Game {
     this.traffic.update(dt);
     this.jobs.update(dt, this.player, this.economy, this.wanted, this.hud, this.input);
     this.npcSystem.update(dt, this.player, this.wanted);
+    this.bustGrace = Math.max(0, this.bustGrace - dt);
+    if (this.police.update(dt, this.player, this.wanted.level) && this.bustGrace === 0) {
+      this.bust(200 + 300 * this.wanted.level, 'вас задержал патруль');
+    }
+    for (let i = this.police.takeKilled(); i > 0; i--) this.wanted.addStar();
+    const arresting = this.updateArrestPrompt();
     this.weapons.update(dt);
     this.shops.update(dt, this.player, this.economy, this.wanted, this.weapons, this.hud, this.input);
+    // After the shops: they close an open modal on E, which would otherwise swallow the press that opened ours.
+    this.hall.update(this.player, this.faction, this.hud, this.input, arresting, (id) => void this.chooseFaction(id));
     this.network.update(dt);
 
     // Attack input
     if (!this.player.isInVehicle) {
       const fireInput = this.input.isHeld('attack') || this.input.justPressed('attack');
-      if (fireInput && this.weapons.fire(this.camera, this.npcSystem)) {
+      if (fireInput && this.weapons.fire(this.camera, [this.npcSystem, this.police])) {
         if (this.weapons.current === 'fist') {
           this.audio.playPunch();
         } else {
@@ -288,8 +372,12 @@ export class Game {
     this.hud.drawMinimap(
       { x: this.player.position.x, z: this.player.position.z },
       this.player.yaw,
-      [],
-      [...this.jobs.getMarkers(), ...this.shops.getMarkers()],
+      this.network.getRemotePlayers().map((r) => ({
+        x: r.position.x,
+        z: r.position.z,
+        color: r.wanted > 0 && this.faction === 'police' ? '#ff3333' : FACTIONS[r.faction].color,
+      })),
+      [...this.jobs.getMarkers(), ...this.shops.getMarkers(), this.hall.getMarker()],
     );
 
     // Input flush

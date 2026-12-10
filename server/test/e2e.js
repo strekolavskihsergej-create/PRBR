@@ -120,8 +120,71 @@ const once = (s, ev, ms = 1500) => new Promise((res) => {
     const a3 = await connect();
     r = await ack(a3, 'auth', { mode: 'login', username: 'ALPHA1', password: 'secret1' });
     ok('login is case-insensitive and ok', r.ok && r.token && r.token !== tokenA, r);
+    ok('new accounts start as civilians', r.profile.faction === 'civilian', r.profile);
+    const tokenA3 = r.token;
     r = await ack(a3, 'auth', { mode: 'token', username: 'Alpha1', token: r.token });
     ok('re-auth on an authed socket is refused', !r.ok, r);
+
+    // factions: default, validation, cooldown, broadcast, persistence
+    r = await ack(a3, 'set_faction', { faction: 'wizard' });
+    ok('unknown faction rejected', !r.ok && r.code === 'invalid_faction', r);
+    p = once(b, 'player_faction');
+    r = await ack(a3, 'set_faction', { faction: 'police' });
+    ok('joining the police works', r.ok && r.faction === 'police', r);
+    m = await p;
+    ok('faction change broadcast to others', m && m.faction === 'police' && typeof m.id === 'string', m);
+    r = await ack(a3, 'set_faction', { faction: 'gang' });
+    ok('switching again is rate limited', !r.ok && r.code === 'faction_cooldown', r);
+
+    // arrests
+    a3.emit('player_move', { position: { x: 12, y: 1, z: 10 }, yaw: 0, wanted: 0 });
+    b.emit('player_move', { position: { x: 10, y: 1, z: 10 }, yaw: 0, wanted: 0 });
+    await sleep(150);
+    const bId = b.id;
+    p = once(a3, 'error_message');
+    a3.emit('arrest', { targetId: bId });
+    m = await p;
+    ok('cannot arrest someone who is not wanted', m && m.code === 'arrest_not_wanted', m);
+
+    b.emit('player_move', { position: { x: 10, y: 1, z: 10 }, yaw: 0, wanted: 3 });
+    a3.emit('player_move', { position: { x: 80, y: 1, z: 80 }, yaw: 0 });
+    await sleep(150);
+    p = once(a3, 'error_message');
+    a3.emit('arrest', { targetId: bId });
+    m = await p;
+    ok('cannot arrest from far away', m && m.code === 'arrest_far', m);
+
+    let sawMove = null;
+    a3.once('player_moved', (e) => { sawMove = e; });
+    b.emit('player_move', { position: { x: 10, y: 1, z: 10 }, yaw: 0, wanted: 3 });
+    await sleep(150);
+    ok('wanted level and faction are in the public player entry', sawMove && sawMove.wanted === 3 && sawMove.faction === 'civilian', sawMove);
+
+    p = once(b, 'arrest_ok', 500);
+    b.emit('arrest', { targetId: a3.id });
+    ok('non-police cannot arrest', (await p) === null);
+
+    a3.emit('player_move', { position: { x: 11, y: 1, z: 10 }, yaw: 0 });
+    await sleep(150);
+    const arrested = once(b, 'arrested');
+    const done = once(a3, 'arrest_ok');
+    const announce = once(b, 'chat_message');
+    a3.emit('arrest', { targetId: bId });
+    const [ar, dn, an] = await Promise.all([arrested, done, announce]);
+    ok('arrest: target is fined per star', ar && ar.fine === 900 && ar.by === 'Alpha1', ar);
+    ok('arrest: police get a reward', dn && dn.reward === 900 && dn.target === 'Beta2', dn);
+    ok('arrest is announced in global chat', an && an.from === 'Полиция' && /Alpha1/.test(an.text), an);
+
+    b.emit('player_move', { position: { x: 10, y: 1, z: 10 }, yaw: 0, wanted: 4 });
+    await sleep(5000);
+    p = once(b, 'arrested', 400);
+    a3.emit('arrest', { targetId: bId });
+    ok('a just-arrested player is protected from re-arrest', (await p) === null);
+
+    const police = await connect();
+    r = await ack(police, 'auth', { mode: 'token', username: 'Alpha1', token: tokenA3 });
+    ok('faction persisted across sessions', r.ok && r.profile.faction === 'police', r.profile);
+    police.close();
 
     // login brute force limiter (same IP)
     let blocked = false;

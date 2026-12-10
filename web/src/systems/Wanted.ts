@@ -3,6 +3,8 @@ import { WANTED_DECAY_TIME } from '../constants';
 
 export class Wanted {
   level = 0;
+  /** Police officers are never wanted by the law. */
+  enabled = true;
   private decayTimer = 0;
   private hud: HUD;
 
@@ -11,7 +13,7 @@ export class Wanted {
   }
 
   addStar() {
-    if (this.level < 5) {
+    if (this.enabled && this.level < 5) {
       this.level++;
       this.decayTimer = WANTED_DECAY_TIME;
       this.hud.showNotification(
@@ -19,6 +21,17 @@ export class Wanted {
         'error',
       );
     }
+  }
+
+  setEnabled(on: boolean) {
+    this.enabled = on;
+    if (!on) this.level = 0;
+  }
+
+  /** Drops the level without a notification (e.g. after an arrest, which has its own message). */
+  reset() {
+    this.level = 0;
+    this.decayTimer = 0;
   }
 
   clear() {

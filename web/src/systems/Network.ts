@@ -10,10 +10,11 @@ import {
   SpriteMaterial,
   Vector3,
 } from 'three';
-import { Character, characterModelFor } from '../entities/Character';
+import { Character } from '../entities/Character';
+import { FACTIONS, type FactionId, isFaction, skinFor } from '../factions';
 import type { Player } from '../entities/Player';
 import type { HUD } from '../ui/HUD';
-import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, SaveState } from '../protocol';
+import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, FactionResult, SaveState } from '../protocol';
 import { NETWORK_SYNC_HZ, PLAYER_HEIGHT, SERVER_DEFAULT } from '../constants';
 
 interface RemotePlayerData {
@@ -21,27 +22,64 @@ interface RemotePlayerData {
   username: string;
   position: { x: number; y: number; z: number };
   yaw?: number;
+  faction?: FactionId;
+  wanted?: number;
+}
+
+export interface RemoteInfo {
+  id: string;
+  username: string;
+  position: Vector3;
+  faction: FactionId;
+  wanted: number;
 }
 
 const AUTH_TIMEOUT_MS = 15000;
 const TERMINAL_AUTH_CODES = new Set(['invalid_token', 'invalid_username']);
 
-function makeNameLabel(name: string): Sprite {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(4, 8, 248, 48);
-  ctx.fillStyle = '#fff';
-  ctx.font = '700 28px Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(name, 128, 33, 232);
-  const sprite = new Sprite(new SpriteMaterial({ map: new CanvasTexture(canvas), transparent: true }));
-  sprite.scale.set(3, 0.75, 1);
-  sprite.position.y = 2.2;
-  return sprite;
+/** The floating name above a person: role icon + name in the role colour, red stars while wanted. */
+class NameTag {
+  readonly sprite: Sprite;
+  private canvas = document.createElement('canvas');
+  private texture: CanvasTexture;
+  private key = '';
+
+  constructor(private name: string) {
+    this.canvas.width = 256;
+    this.canvas.height = 96;
+    this.texture = new CanvasTexture(this.canvas);
+    this.sprite = new Sprite(new SpriteMaterial({ map: this.texture, transparent: true }));
+    this.sprite.scale.set(3, 1.125, 1);
+    this.sprite.position.y = 2.4;
+    this.draw('civilian', 0);
+  }
+
+  draw(faction: FactionId, wanted: number) {
+    const key = faction + ':' + wanted;
+    if (key === this.key) return;
+    this.key = key;
+    const def = FACTIONS[faction];
+    const ctx = this.canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 96);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(4, 28, 248, 48);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 28px Arial, sans-serif';
+    ctx.fillStyle = def.color;
+    ctx.fillText(faction === 'civilian' ? this.name : `${def.emoji} ${this.name}`, 128, 53, 232);
+    if (wanted > 0) {
+      ctx.font = '700 22px Arial, sans-serif';
+      ctx.fillStyle = '#ff3b3b';
+      ctx.fillText('★'.repeat(wanted), 128, 14);
+    }
+    this.texture.needsUpdate = true;
+  }
+
+  dispose() {
+    this.texture.dispose();
+    this.sprite.material.dispose();
+  }
 }
 
 class RemotePlayer {
@@ -49,30 +87,49 @@ class RemotePlayer {
   position = new Vector3();
   targetPosition = new Vector3();
   username: string;
+  faction: FactionId = 'civilian';
+  wanted = 0;
   private character: Character | null;
-  private label: Sprite | null = null;
+  private tag: NameTag;
+  private yaw = 0;
   private speed = 0;
 
   constructor(username: string, scene: Scene) {
     this.username = username;
-    this.character = Character.create(characterModelFor(username));
+    this.tag = new NameTag(username);
+    this.character = Character.create(skinFor('civilian', username));
     this.mesh = this.character ? this.buildPerson(this.character) : this.build();
     scene.add(this.mesh);
   }
 
   private buildPerson(character: Character): Group {
-    this.label = makeNameLabel(this.username);
-    this.label.position.y = 2.3;
-    // The label must not turn with the person, so it hangs off a separate pivot at the same spot.
+    // The label must not turn with the person, so it is a sibling of the model rather than a child.
     const g = new Group();
-    g.add(character.root, this.label);
+    g.add(character.root, this.tag.sprite);
     return g;
   }
 
   /** Server yaw follows the local player convention; the model faces +Z. */
   setYaw(yaw: number) {
+    this.yaw = yaw;
     if (this.character) this.character.root.rotation.y = yaw + Math.PI;
     else this.mesh.rotation.y = yaw;
+  }
+
+  setRole(faction: FactionId, wanted: number) {
+    const roleChanged = faction !== this.faction;
+    this.faction = faction;
+    this.wanted = wanted;
+    this.tag.draw(faction, wanted);
+    if (!roleChanged || !this.character) return;
+
+    // New uniform: swap the model, keep the pose of the old one.
+    const next = Character.create(skinFor(faction, this.username));
+    if (!next) return;
+    this.mesh.remove(this.character.root);
+    this.character = next;
+    this.mesh.add(next.root);
+    this.setYaw(this.yaw);
   }
 
   private build(): Group {
@@ -91,7 +148,7 @@ class RemotePlayer {
       leg.position.set(sx, 0.1, 0);
       g.add(leg);
     }
-    g.add(makeNameLabel(this.username));
+    g.add(this.tag.sprite);
     return g;
   }
 
@@ -120,11 +177,9 @@ class RemotePlayer {
       if (obj instanceof Mesh && ownsMeshes) {
         obj.geometry.dispose();
         (obj.material as MeshLambertMaterial).dispose();
-      } else if (obj instanceof Sprite) {
-        obj.material.map?.dispose();
-        obj.material.dispose();
       }
     });
+    this.tag.dispose();
   }
 }
 
@@ -144,6 +199,10 @@ export class Network {
   isAuthed = false;
   onChat: ((msg: ChatMessage) => void) | null = null;
   onSessionLost: (() => void) | null = null;
+  onArrested: ((by: string, fine: number) => void) | null = null;
+  onArrestOk: ((target: string, reward: number) => void) | null = null;
+  /** Current wanted level, sent along with the position so police can see who to chase. */
+  wantedLevel: () => number = () => 0;
 
   constructor(player: Player, scene: Scene, hud: HUD) {
     this.player = player;
@@ -202,7 +261,16 @@ export class Network {
       if (!rp) return;
       rp.targetPosition.set(p.position.x, p.position.y, p.position.z);
       if (p.yaw !== undefined) rp.setYaw(p.yaw);
+      if (isFaction(p.faction)) rp.setRole(p.faction, p.wanted ?? 0);
     });
+
+    socket.on('player_faction', (p: { id: string; faction: FactionId }) => {
+      const rp = this.remotePlayers.get(p.id);
+      if (rp && isFaction(p.faction)) rp.setRole(p.faction, 0);
+    });
+
+    socket.on('arrested', (p: { by: string; fine: number }) => this.onArrested?.(p.by, p.fine));
+    socket.on('arrest_ok', (p: { target: string; reward: number }) => this.onArrestOk?.(p.target, p.reward));
 
     socket.on('player_left', (p: { id: string }) => {
       const rp = this.remotePlayers.get(p.id);
@@ -271,6 +339,29 @@ export class Network {
     this.socket.emit('chat', { channel, text });
   }
 
+  async setFaction(faction: FactionId): Promise<FactionResult> {
+    const socket = this.socket;
+    if (!socket || !this.isAuthed) return { ok: false, code: 'offline', message: 'Нет связи с сервером' };
+    return new Promise<FactionResult>((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, code: 'timeout', message: 'Сервер не отвечает' }), 8000);
+      socket.emit('set_faction', { faction }, (r: FactionResult) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
+  }
+
+  sendArrest(targetId: string) {
+    if (this.socket && this.isAuthed) this.socket.emit('arrest', { targetId });
+  }
+
+  /** Other players with their role and wanted level, for the minimap and arrest prompts. */
+  getRemotePlayers(): RemoteInfo[] {
+    return Array.from(this.remotePlayers, ([id, rp]) => ({
+      id, username: rp.username, position: rp.position, faction: rp.faction, wanted: rp.wanted,
+    }));
+  }
+
   saveState(state: SaveState) {
     if (!this.socket || !this.isAuthed) return;
     this.socket.emit('save_state', state);
@@ -288,6 +379,7 @@ export class Network {
     this.socket.emit('player_move', {
       position: { x: p.x, y: p.y, z: p.z },
       yaw: this.player.yaw,
+      wanted: this.wantedLevel(),
     });
   }
 
@@ -352,6 +444,7 @@ export class Network {
   private addRemotePlayer(data: RemotePlayerData) {
     if (this.remotePlayers.has(data.id)) return;
     const rp = new RemotePlayer(data.username, this.scene);
+    if (isFaction(data.faction)) rp.setRole(data.faction, data.wanted ?? 0);
     rp.targetPosition.set(data.position.x, data.position.y, data.position.z);
     rp.position.copy(rp.targetPosition);
     rp.mesh.position.copy(rp.position);

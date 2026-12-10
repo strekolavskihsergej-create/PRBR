@@ -49,7 +49,11 @@ export class Player {
   /** Animated GLB person; null when the model isn't loaded and the block-built fallback is used. */
   character: Character | null = null;
 
+  private scene: Scene;
+  private skin = CHARACTER_SKIN;
+
   constructor(scene: Scene, physics: Physics) {
+    this.scene = scene;
     this.character = Character.create(CHARACTER_SKIN);
     this.mesh = this.character ? this.character.root : this.buildMesh();
     scene.add(this.mesh);
@@ -303,6 +307,27 @@ export class Player {
       if (d < nearestDist) { nearestDist = d; nearest = v; }
     }
     return nearest;
+  }
+
+  /** Swaps the person model (e.g. a police uniform). Does nothing if the model isn't available. */
+  setSkin(modelPath: string) {
+    if (modelPath === this.skin || !this.character) return;
+    const next = Character.create(modelPath);
+    if (!next) return;
+    next.root.visible = this.mesh.visible;
+    this.scene.remove(this.mesh);
+    this.character = next;
+    this.mesh = next.root;
+    this.skin = modelPath;
+    this.scene.add(this.mesh);
+    this.updateMesh();
+  }
+
+  teleport(x: number, y: number, z: number) {
+    this.body.setNextKinematicTranslation({ x, y, z });
+    this.position.set(x, y, z);
+    this.verticalVelocity = 0;
+    if (!this.isInVehicle) this.updateMesh();
   }
 
   distanceTo(other: Vector3): number {

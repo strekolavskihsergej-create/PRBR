@@ -9,18 +9,16 @@ import {
   Vector3,
 } from 'three';
 import { cloneModel, getClips } from '../assets/Models';
+import { civilianSkin } from '../factions';
 
 /** Kenney "Blocky Characters": 18 skins, same skeleton and animations. */
 export const CHARACTER_MODELS = 'abcdefghijklmnopqr'
   .split('')
   .map((c) => `characters/character-${c}.glb`);
 
-/** A stable skin for a seed (a username, an index...). */
+/** A stable ordinary-looking skin for a seed (a username, an index...). */
 export function characterModelFor(seed: string | number): string {
-  let h = 0;
-  const str = String(seed);
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
-  return CHARACTER_MODELS[h % CHARACTER_MODELS.length];
+  return civilianSkin(seed);
 }
 
 // Ground speed (m/s) each clip covers at timeScale 1, measured from the clips' leg swing.

@@ -19,9 +19,15 @@ const WORLD_LIMIT = 1000;
 const LOCAL_CHAT_RADIUS = 100;
 const CHAT_MAX_LEN = 200;
 const WEAPONS = ['fist', 'pistol', 'uzi'];
+const FACTIONS = ['civilian', 'police', 'gang', 'taxi'];
+const FACTION_SWITCH_COOLDOWN_MS = 30 * 1000;
+const ARREST_RANGE = 5; // a bit above the 3 m the client asks for, to absorb network lag
+const ARREST_COOLDOWN_MS = 4000;
+const ARRESTED_PROTECTION_MS = 60 * 1000;
+const ARREST_REWARD_PER_STAR = 300;
 
 let dbConnected = false;
-// socket.id -> { id, username, playerId, position, yaw, moved, state, lastSave }
+// socket.id -> { id, username, playerId, position, yaw, faction, wanted, moved, state, lastSave, ... }
 const online = new Map();
 
 const loginFailures = createLimiter({ max: 10, windowMs: 10 * 60 * 1000 });
@@ -88,7 +94,7 @@ function isCoord(v, limit) {
 }
 
 function publicEntry(e) {
-  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw };
+  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw, faction: e.faction, wanted: e.wanted };
 }
 
 function profileOf(doc) {
@@ -99,7 +105,8 @@ function profileOf(doc) {
     armor: doc.armor,
     position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : null,
     weapons: { pistol: doc.weapons.pistol, uzi: doc.weapons.uzi },
-    currentWeapon: doc.currentWeapon
+    currentWeapon: doc.currentWeapon,
+    faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian'
   };
 }
 
@@ -292,6 +299,11 @@ io.on('connection', (socket) => {
         playerId,
         position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : { x: 0, y: 0, z: 0 },
         yaw: 0,
+        faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian',
+        wanted: 0,
+        lastFactionSwitch: 0,
+        lastArrest: 0,
+        arrestedAt: 0,
         moved: false,
         state: null,
         lastSave: 0
@@ -323,6 +335,7 @@ io.on('connection', (socket) => {
 
     entry.position = { x: position.x, y: position.y, z: position.z };
     entry.yaw = Number.isFinite(data.yaw) ? data.yaw : entry.yaw;
+    if (Number.isInteger(data.wanted) && data.wanted >= 0 && data.wanted <= 5) entry.wanted = data.wanted;
     entry.moved = true;
     socket.to(WORLD_ROOM).emit('player_moved', publicEntry(entry));
   });
@@ -338,6 +351,66 @@ io.on('connection', (socket) => {
     if (now - entry.lastSave < SAVE_MIN_INTERVAL_MS) return; // flushed on the next save or on disconnect
     entry.lastSave = now;
     await persistEntry(entry);
+  });
+
+  socket.on('set_faction', async (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const entry = online.get(socket.id);
+    if (!entry) return reply(fail('not_authed', 'Сначала войдите в аккаунт'));
+    const faction = data && data.faction;
+    if (!FACTIONS.includes(faction)) return reply(fail('invalid_faction', 'Неизвестная фракция'));
+    if (faction === entry.faction) return reply({ ok: true, faction });
+
+    const wait = entry.lastFactionSwitch + FACTION_SWITCH_COOLDOWN_MS - Date.now();
+    if (wait > 0) {
+      return reply(fail('faction_cooldown', `Сменить роль можно через ${Math.ceil(wait / 1000)} с`));
+    }
+
+    entry.faction = faction;
+    entry.lastFactionSwitch = Date.now();
+    // A new role starts with a clean slate: police must not keep a "wanted" flag from a previous life.
+    entry.wanted = 0;
+    if (dbConnected) {
+      try {
+        await Player.updateOne({ _id: entry.playerId }, { $set: { faction } });
+      } catch (err) {
+        console.error('Ошибка сохранения фракции:', entry.username, err);
+      }
+    }
+    socket.to(WORLD_ROOM).emit('player_faction', { id: socket.id, faction });
+    reply({ ok: true, faction });
+  });
+
+  socket.on('arrest', (data) => {
+    const entry = online.get(socket.id);
+    if (!entry || entry.faction !== 'police') return;
+    const now = Date.now();
+    if (now - entry.lastArrest < ARREST_COOLDOWN_MS) return;
+    const target = data && typeof data.targetId === 'string' ? online.get(data.targetId) : null;
+    if (!target || target === entry) return;
+
+    if (target.wanted <= 0) {
+      return socket.emit('error_message', { code: 'arrest_not_wanted', message: 'Этот игрок не в розыске' });
+    }
+    const dist = Math.hypot(target.position.x - entry.position.x, target.position.z - entry.position.z);
+    if (dist > ARREST_RANGE) {
+      return socket.emit('error_message', { code: 'arrest_far', message: 'Подойдите ближе' });
+    }
+    // Stops two accounts from farming rewards off each other.
+    if (now - target.arrestedAt < ARRESTED_PROTECTION_MS) return;
+
+    const reward = ARREST_REWARD_PER_STAR * target.wanted;
+    entry.lastArrest = now;
+    target.arrestedAt = now;
+    target.wanted = 0;
+
+    io.to(target.id).emit('arrested', { by: entry.username, fine: reward });
+    socket.emit('arrest_ok', { target: target.username, reward });
+    io.to(WORLD_ROOM).emit('chat_message', {
+      channel: 'global',
+      from: 'Полиция',
+      text: `${entry.username} задержал игрока ${target.username}`
+    });
   });
 
   socket.on('chat', (data) => {

@@ -32,6 +32,8 @@ export class HUD {
   private timeEl!: HTMLElement;
   private shopOverlay!: HTMLElement;
   private shopHint!: HTMLElement;
+  private actionHint!: HTMLElement;
+  private roleEl!: HTMLElement;
   private chatEl!: HTMLElement;
   private chatLog!: HTMLElement;
   private chatInput!: HTMLInputElement;
@@ -177,6 +179,12 @@ export class HUD {
         background:rgba(0,0,0,.78);color:#fff;padding:5px 16px;border-radius:20px;
         font:600 12px Arial,sans-serif;display:none;pointer-events:none; }
 
+      #action-hint { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 320px);left:50%;
+        transform:translateX(-50%);white-space:nowrap;
+        background:rgba(20,40,90,.88);color:#fff;padding:5px 16px;border-radius:20px;
+        font:700 12px Arial,sans-serif;display:none;pointer-events:none; }
+      #hud-role { font:700 11px/1 Arial,sans-serif;margin-top:2px;text-shadow:0 1px 3px rgba(0,0,0,.8); }
+
       /* Shop overlay */
       #shop-overlay { position:absolute;inset:0;display:none;align-items:center;justify-content:center;
         background:rgba(0,0,0,.85);z-index:90; }
@@ -190,6 +198,7 @@ export class HUD {
       .shop-item-info { flex:1; }
       .shop-item-name { color:#ddd;font:400 12px Arial,sans-serif; }
       .shop-item-price { color:#ffcc44;font:700 12px Arial,sans-serif;margin-top:2px; }
+      .shop-item-note { color:#9aa;font:400 11px Arial,sans-serif;margin-top:2px;line-height:1.3; }
       .shop-buy-btn { background:#2a7fff;color:#fff;border:none;border-radius:6px;
         font:700 11px Arial,sans-serif;padding:6px 10px;cursor:pointer;white-space:nowrap; }
       .shop-buy-btn:hover { background:#1a6fee; }
@@ -241,6 +250,7 @@ export class HUD {
         <div id="hud-money">₽ 5 000</div>
         <div id="health-bar"><div id="health-fill" style="width:100%"></div></div>
         <div id="hud-online">0 онлайн</div>
+        <div id="hud-role"></div>
       </div>
       <div>
         <div id="hud-wanted">
@@ -254,6 +264,7 @@ export class HUD {
     this.healthFill = document.getElementById('health-fill')!;
     this.moneyEl = document.getElementById('hud-money')!;
     this.onlineEl = document.getElementById('hud-online')!;
+    this.roleEl = document.getElementById('hud-role')!;
 
     // ── MINIMAP ──────────────────────────────────────────────────────────
     const mapWrap = document.createElement('div');
@@ -335,6 +346,10 @@ export class HUD {
     this.shopHint = document.createElement('div');
     this.shopHint.id = 'shop-hint';
     this.root.appendChild(this.shopHint);
+
+    this.actionHint = document.createElement('div');
+    this.actionHint.id = 'action-hint';
+    this.root.appendChild(this.actionHint);
 
     // ── SHOP OVERLAY ─────────────────────────────────────────────────────
     this.shopOverlay = document.createElement('div');
@@ -557,7 +572,7 @@ export class HUD {
   drawMinimap(
     playerPos: { x: number; z: number },
     playerYaw: number,
-    remotePlayers: Array<{ x: number; z: number }>,
+    remotePlayers: Array<{ x: number; z: number; color?: string }>,
     markers: Array<{ x: number; z: number; color: string }> = [],
   ) {
     const ctx = this.minimapCtx;
@@ -600,7 +615,7 @@ export class HUD {
       const px = half + dx;
       const pz = half + dz;
       if (px < 0 || px > s || pz < 0 || pz > s) continue;
-      ctx.fillStyle = '#ff6633';
+      ctx.fillStyle = rp.color ?? '#ff6633';
       ctx.beginPath();
       ctx.arc(px, pz, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -788,7 +803,25 @@ export class HUD {
 
   hideShopHint(): void { this.shopHint.style.display = 'none'; }
 
-  showShopModal(title: string, items: { name: string; price: number }[], onBuy: (idx: number) => void): void {
+  /** A second, higher hint line (e.g. "arrest a suspect") that doesn't fight with the shop hint. */
+  showActionHint(text: string): void {
+    if (this.actionHint.textContent !== text) this.actionHint.textContent = text;
+    this.actionHint.style.display = 'block';
+  }
+
+  hideActionHint(): void { this.actionHint.style.display = 'none'; }
+
+  setRole(label: string, color: string): void {
+    this.roleEl.textContent = label;
+    this.roleEl.style.color = color;
+  }
+
+  /** A `price` of null hides the price line and shows `note` instead; `label` replaces "Купить". */
+  showShopModal(
+    title: string,
+    items: { name: string; price: number | null; note?: string; label?: string; disabled?: boolean }[],
+    onBuy: (idx: number) => void,
+  ): void {
     const box = this.shopOverlay.querySelector('#shop-box')!;
     box.innerHTML = `<div id="shop-title">${title}</div>`;
     items.forEach((item, idx) => {
@@ -797,15 +830,18 @@ export class HUD {
       row.innerHTML = `
         <div class="shop-item-info">
           <div class="shop-item-name">${item.name}</div>
-          <div class="shop-item-price">₽ ${item.price.toLocaleString('ru-RU')}</div>
+          ${item.price === null
+            ? `<div class="shop-item-note">${item.note ?? ''}</div>`
+            : `<div class="shop-item-price">₽ ${item.price.toLocaleString('ru-RU')}</div>`}
         </div>
-        <button class="shop-buy-btn">Купить</button>
+        <button class="shop-buy-btn">${item.label ?? 'Купить'}</button>
       `;
       const btn = row.querySelector('.shop-buy-btn') as HTMLButtonElement;
+      if (item.disabled) btn.disabled = true;
       btn.addEventListener('click', () => {
         btn.disabled = true;
         onBuy(idx);
-        setTimeout(() => { btn.disabled = false; }, 500);
+        setTimeout(() => { btn.disabled = !!item.disabled; }, 500);
       });
       box.appendChild(row);
     });

@@ -1,6 +1,10 @@
 import { type PerspectiveCamera, Raycaster, Vector2 } from 'three';
-import type { NPCSystem } from './NPC';
 import type { WeaponAmmo } from '../protocol';
+
+/** Anything a bullet can hit: pedestrians, police officers... Returns how many it hit. */
+export interface Hittable {
+  checkHit(raycaster: Raycaster, damage: number): number;
+}
 
 export type WeaponType = 'fist' | 'pistol' | 'uzi';
 
@@ -53,7 +57,7 @@ export class WeaponSystem {
     this.reloadTimer = DEFS[this.current].reloadTime;
   }
 
-  fire(camera: PerspectiveCamera, npcs?: NPCSystem): boolean {
+  fire(camera: PerspectiveCamera, targets: Hittable[] = []): boolean {
     if (this.fireCooldown > 0 || this.isReloading) return false;
     const def = DEFS[this.current];
     if (this.current !== 'fist' && this.ammo[this.current] <= 0) {
@@ -67,10 +71,10 @@ export class WeaponSystem {
       if (this.ammo[this.current] === 0) this.reload();
     }
 
-    if (this.current !== 'fist' && npcs) {
+    if (this.current !== 'fist') {
       this.raycaster.setFromCamera(this.center, camera);
       this.raycaster.far = def.range;
-      npcs.checkHit(this.raycaster, def.damage);
+      for (const t of targets) t.checkHit(this.raycaster, def.damage);
     }
     return true;
   }

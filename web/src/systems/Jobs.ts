@@ -61,6 +61,8 @@ export class Jobs {
   private scene: Scene;
   private active: ActiveJob | null = null;
   private seed = Date.now();
+  /** Pay multiplier for the player's current role (e.g. taxi drivers earn more on taxi jobs). */
+  rewardBonus: (type: JobType) => number = () => 1;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -85,7 +87,7 @@ export class Jobs {
       robbery: [2000, 5000],
     };
     const [min, max] = rewards[type];
-    const reward = Math.round((min + seededRand(this.seed) * (max - min)) / 50) * 50;
+    const reward = Math.round(((min + seededRand(this.seed) * (max - min)) * this.rewardBonus(type)) / 50) * 50;
 
     const pickupColors: Record<JobType, number> = {
       taxi:    0xffcc00,

@@ -11,7 +11,7 @@ function defaults(raw) {
     passwordHash: null, passwordSalt: null, tokenHash: null,
     position: { x: 0, y: 0, z: 0 }, hasPosition: false,
     money: 5000, health: 100, armor: 0,
-    weapons: { pistol: 0, uzi: 0 }, currentWeapon: 'fist',
+    weapons: { pistol: 0, uzi: 0 }, currentWeapon: 'fist', faction: 'civilian',
     inventory: [], createdAt: new Date().toISOString(), lastLogin: null
   };
   const out = { ...d, ...raw };

@@ -1,3 +1,4 @@
+import type { FactionId } from './factions';
 import type { WeaponType } from './systems/WeaponSystem';
 
 export interface Vec3 {
@@ -19,6 +20,7 @@ export interface Profile {
   position: Vec3 | null;
   weapons: WeaponAmmo;
   currentWeapon: WeaponType;
+  faction: FactionId;
 }
 
 export interface SaveState {
@@ -45,3 +47,5 @@ export interface ChatMessage {
   from: string;
   text: string;
 }
+
+export type FactionResult = { ok: true; faction: FactionId } | { ok: false; code: string; message: string };
