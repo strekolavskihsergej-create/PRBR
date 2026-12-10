@@ -128,7 +128,7 @@ export class Game {
 
     // Jobs
     this.jobs = new Jobs(this.scene);
-    this.hud.onJobSelect = (type) => this.jobs.start(type, this.hud);
+    this.hud.onJobSelect = (type) => this.jobs.start(type, this.hud, this.player);
 
     // Network
     this.network = new Network(this.player, this.scene, this.hud);

@@ -132,15 +132,18 @@ export class HUD {
       .login-btn:hover { opacity:.85; }
       .login-btn:disabled { opacity:.5;cursor:default; }
       .login-label { color:#aaa;font:400 11px 'Arial',sans-serif; }
-      #job-panel { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 155px);left:20px;
+      #job-panel { position:absolute;bottom:calc(env(safe-area-inset-bottom,20px) + 155px);left:20px;max-width:230px;
         background:rgba(0,0,0,.62);border-radius:10px;padding:6px 8px;
-        display:flex;flex-direction:column;gap:5px;pointer-events:auto; }
-      #job-panel span { color:#aaa;font:600 9px Arial,sans-serif;text-transform:uppercase; }
+        display:grid;grid-template-columns:1fr 1fr;gap:5px;pointer-events:auto; }
+      #job-panel span { grid-column:1 / -1;color:#aaa;font:600 9px Arial,sans-serif;text-transform:uppercase; }
       .job-btn { border:none;border-radius:7px;font:700 11px Arial,sans-serif;padding:6px 10px;
         cursor:pointer;text-align:left;color:#fff; }
       .job-taxi    { background:rgba(200,160,0,.9);color:#111; }
       .job-courier { background:rgba(40,120,220,.9); }
       .job-robbery { background:rgba(220,40,40,.9); }
+      .job-trucker { background:rgba(150,100,40,.95); }
+      .job-mechanic { background:rgba(240,130,0,.95);color:#111; }
+      .job-race    { background:rgba(170,60,230,.95); }
       #job-objective { position:absolute;top:calc(env(safe-area-inset-top,12px) + 68px);
         left:50%;transform:translateX(-50%);white-space:nowrap;
         background:rgba(0,0,0,.7);color:#fff;padding:5px 16px;border-radius:20px;
@@ -302,9 +305,12 @@ export class HUD {
       <button class="job-btn job-taxi"    id="jb-taxi">🚕 Таксист</button>
       <button class="job-btn job-courier" id="jb-courier">📦 Курьер</button>
       <button class="job-btn job-robbery" id="jb-robbery">🔫 Ограбление</button>
+      <button class="job-btn job-trucker" id="jb-trucker">🚚 Дальнобой</button>
+      <button class="job-btn job-mechanic" id="jb-mechanic">🔧 Механик</button>
+      <button class="job-btn job-race"    id="jb-race">🏁 Гонка</button>
     `;
     this.root.appendChild(this.jobPanel);
-    ['taxi','courier','robbery'].forEach((t) => {
+    ['taxi','courier','robbery','trucker','mechanic','race'].forEach((t) => {
       document.getElementById(`jb-${t}`)!.addEventListener('click', () => {
         if (this.onJobSelect) this.onJobSelect(t as JobType);
         this.jobPanel.style.display = 'none';
@@ -768,7 +774,7 @@ export class HUD {
       this.jobObjectiveEl.style.display = 'block';
     } else {
       this.jobObjectiveEl.style.display = 'none';
-      this.jobPanel.style.display = 'flex';
+      this.jobPanel.style.display = 'grid';
     }
   }
 
