@@ -21,6 +21,8 @@ export interface Profile {
   weapons: WeaponAmmo;
   currentWeapon: WeaponType;
   faction: FactionId;
+  /** Chosen civilian look (a letter from CIVILIAN_LETTERS), '' for the default one. */
+  skin: string;
 }
 
 export interface SaveState {
@@ -49,3 +51,5 @@ export interface ChatMessage {
 }
 
 export type FactionResult = { ok: true; faction: FactionId } | { ok: false; code: string; message: string };
+
+export type SkinResult = { ok: true; skin: string } | { ok: false; code: string; message: string };

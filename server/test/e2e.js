@@ -186,6 +186,24 @@ const once = (s, ev, ms = 1500) => new Promise((res) => {
     ok('faction persisted across sessions', r.ok && r.profile.faction === 'police', r.profile);
     police.close();
 
+    // appearance: validation, broadcast, persistence
+    r = await ack(b, 'set_skin', { skin: 'j' });
+    ok('role-only skin rejected', !r.ok && r.code === 'invalid_skin', r);
+    r = await ack(b, 'set_skin', { skin: 42 });
+    ok('non-string skin rejected', !r.ok && r.code === 'invalid_skin', r);
+    const watcher = await connect();
+    r = await ack(watcher, 'auth', { mode: 'register', username: 'Gamma3', password: 'secret3' });
+    p = once(watcher, 'player_skin');
+    r = await ack(b, 'set_skin', { skin: 'k' });
+    ok('valid skin accepted', r.ok && r.skin === 'k', r);
+    m = await p;
+    ok('skin change broadcast to others', m && m.skin === 'k' && typeof m.id === 'string', m);
+    const bAgain = await connect();
+    r = await ack(bAgain, 'auth', { mode: 'login', username: 'Beta2', password: 'secret2' });
+    ok('skin persisted across sessions', r.ok && r.profile.skin === 'k', r.profile);
+    bAgain.close();
+    watcher.close();
+
     // login brute force limiter (same IP)
     let blocked = false;
     for (let i = 0; i < 14; i++) {

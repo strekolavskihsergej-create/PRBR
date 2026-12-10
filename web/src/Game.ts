@@ -1,3 +1,4 @@
+import { SKIN_PRICE, Wardrobe } from './systems/Wardrobe';
 import { Weather, WEATHER_LABEL } from './systems/Weather';
 import {
   ACESFilmicToneMapping,
@@ -51,6 +52,9 @@ export class Game {
   jobs!: Jobs;
   audio!: AudioSystem;
   weather!: Weather;
+  wardrobe!: Wardrobe;
+  /** Saved civilian look ('' = never changed). */
+  private skin = '';
   dayNight!: DayNight;
   npcSystem!: NPCSystem;
   weapons!: WeaponSystem;
@@ -155,6 +159,7 @@ export class Game {
     this.weapons = new WeaponSystem();
     this.shops = new Shops(this.scene);
     this.hall = new Hall(this.scene);
+    this.wardrobe = new Wardrobe(this.scene);
     this.police = new PoliceSystem(this.scene);
     this._prevMoney = this.economy.money;
 
@@ -211,6 +216,7 @@ export class Game {
 
   private applyProfile(p: Profile) {
     this.username = p.username;
+    this.skin = p.skin ?? '';
     this.applyFaction(isFaction(p.faction) ? p.faction : 'civilian', false);
     this.economy.money = p.money;
     this._prevMoney = this.economy.money;
@@ -234,11 +240,33 @@ export class Game {
     this.applyFaction(res.faction, true);
   }
 
+  private async chooseSkin(letter: string) {
+    if (letter === this.skin) return;
+    const cost = this.skin === '' ? 0 : SKIN_PRICE;
+    if (cost > 0 && this.economy.money < cost) {
+      this.hud.showNotification('Недостаточно денег!', 'error');
+      return;
+    }
+    const res = await this.network.setSkin(letter);
+    if (!res.ok) {
+      this.hud.showNotification(res.message, 'error', 4000);
+      return;
+    }
+    if (cost > 0) this.economy.spend(cost, 'Новая одежда');
+    this.skin = res.skin;
+    this.player.setSkin(skinFor(this.faction, this.username, this.skin));
+    this.hud.showNotification(
+      this.faction === 'civilian' ? '👕 Новый образ!' : '👕 Образ сохранён — он будет виден, когда вы снова станете гражданским',
+      'success',
+      3500,
+    );
+  }
+
   /** Puts the role on: uniform, HUD label and rules. `announce` is false when it is merely restored at login. */
   private applyFaction(id: FactionId, announce: boolean) {
     const def = FACTIONS[id];
     this.faction = id;
-    this.player.setSkin(skinFor(id, this.username));
+    this.player.setSkin(skinFor(id, this.username, this.skin));
     this.hud.setRole(`${def.emoji} ${def.name}`, def.color);
     this.wanted.setEnabled(id !== 'police');
     this.police.clear();
@@ -330,6 +358,7 @@ export class Game {
     this.shops.update(dt, this.player, this.economy, this.wanted, this.weapons, this.hud, this.input);
     // After the shops: they close an open modal on E, which would otherwise swallow the press that opened ours.
     this.hall.update(this.player, this.faction, this.hud, this.input, arresting, (id) => void this.chooseFaction(id));
+    this.wardrobe.update(this.player, this.skin, this.skin === '', this.hud, this.input, arresting, (l) => void this.chooseSkin(l));
     this.network.update(dt);
 
     // Attack input
@@ -381,7 +410,7 @@ export class Game {
         z: r.position.z,
         color: r.wanted > 0 && this.faction === 'police' ? '#ff3333' : FACTIONS[r.faction].color,
       })),
-      [...this.jobs.getMarkers(), ...this.shops.getMarkers(), this.hall.getMarker()],
+      [...this.jobs.getMarkers(), ...this.shops.getMarkers(), this.hall.getMarker(), this.wardrobe.getMarker()],
     );
 
     // Input flush

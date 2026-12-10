@@ -31,7 +31,7 @@ export function isFaction(v: unknown): v is FactionId {
 const skinPath = (letter: string) => `characters/character-${letter}.glb`;
 
 /** Skins that look like regular people: the role skins and the fantasy ones (robots, orcs...) are excluded. */
-const CIVILIAN_LETTERS = ['a', 'b', 'c', 'e', 'f', 'i', 'k', 'm', 'p'];
+export const CIVILIAN_LETTERS = ['a', 'b', 'c', 'e', 'f', 'i', 'k', 'm', 'p'];
 export const CIVILIAN_SKINS = CIVILIAN_LETTERS.map(skinPath);
 
 function hash(seed: string | number): number {
@@ -46,12 +46,15 @@ export function civilianSkin(seed: string | number): string {
 }
 
 /** The model for a person with this role; civilians get a stable skin from their name. */
-export function skinFor(faction: FactionId, seed: string | number): string {
+export function skinFor(faction: FactionId, seed: string | number, custom = ''): string {
   const def = FACTIONS[faction];
-  return def.skin ? skinPath(def.skin) : civilianSkin(seed);
+  if (def.skin) return skinPath(def.skin);
+  return CIVILIAN_LETTERS.includes(custom) ? skinPath(custom) : civilianSkin(seed);
 }
 
 export const POLICE_SKIN = skinPath(FACTIONS.police.skin!);
 
 /** Where the city hall (role office) and the police station stand. */
 export const HALL_POS = { x: -92, z: 14 };
+/** The clothing store, a few steps from the hall. */
+export const WARDROBE_POS = { x: -74, z: 14 };

@@ -20,6 +20,8 @@ const LOCAL_CHAT_RADIUS = 100;
 const CHAT_MAX_LEN = 200;
 const WEAPONS = ['fist', 'pistol', 'uzi'];
 const FACTIONS = ['civilian', 'police', 'gang', 'taxi'];
+// Civilian look letters (Kenney character-<letter>.glb); must match CIVILIAN_LETTERS in web/src/factions.ts.
+const SKINS = ['a', 'b', 'c', 'e', 'f', 'i', 'k', 'm', 'p'];
 const FACTION_SWITCH_COOLDOWN_MS = 30 * 1000;
 const ARREST_RANGE = 5; // a bit above the 3 m the client asks for, to absorb network lag
 const ARREST_COOLDOWN_MS = 4000;
@@ -93,8 +95,12 @@ function isCoord(v, limit) {
   return Number.isFinite(v) && Math.abs(v) <= limit;
 }
 
+function cleanSkin(v) {
+  return typeof v === 'string' && SKINS.includes(v) ? v : '';
+}
+
 function publicEntry(e) {
-  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw, faction: e.faction, wanted: e.wanted };
+  return { id: e.id, username: e.username, position: e.position, yaw: e.yaw, faction: e.faction, wanted: e.wanted, skin: e.skin };
 }
 
 function profileOf(doc) {
@@ -106,7 +112,8 @@ function profileOf(doc) {
     position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : null,
     weapons: { pistol: doc.weapons.pistol, uzi: doc.weapons.uzi },
     currentWeapon: doc.currentWeapon,
-    faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian'
+    faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian',
+    skin: cleanSkin(doc.skin)
   };
 }
 
@@ -300,6 +307,7 @@ io.on('connection', (socket) => {
         position: doc.hasPosition ? { x: doc.position.x, y: doc.position.y, z: doc.position.z } : { x: 0, y: 0, z: 0 },
         yaw: 0,
         faction: FACTIONS.includes(doc.faction) ? doc.faction : 'civilian',
+        skin: cleanSkin(doc.skin),
         wanted: 0,
         lastFactionSwitch: 0,
         lastArrest: 0,
@@ -379,6 +387,25 @@ io.on('connection', (socket) => {
     }
     socket.to(WORLD_ROOM).emit('player_faction', { id: socket.id, faction });
     reply({ ok: true, faction });
+  });
+
+  // Appearance: one of the civilian skins (the role uniforms are not selectable). The price is paid client-side like all money.
+  socket.on('set_skin', async (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const entry = online.get(socket.id);
+    if (!entry) return reply(fail('not_authed', 'Сначала войдите в аккаунт'));
+    const skin = data && data.skin;
+    if (typeof skin !== 'string' || !SKINS.includes(skin)) return reply(fail('invalid_skin', 'Неизвестный облик'));
+    entry.skin = skin;
+    if (dbConnected) {
+      try {
+        await Player.updateOne({ _id: entry.playerId }, { $set: { skin } });
+      } catch (err) {
+        console.error('Ошибка сохранения облика:', entry.username, err);
+      }
+    }
+    socket.to(WORLD_ROOM).emit('player_skin', { id: socket.id, skin });
+    reply({ ok: true, skin });
   });
 
   socket.on('arrest', (data) => {

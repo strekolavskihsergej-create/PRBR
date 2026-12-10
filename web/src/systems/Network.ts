@@ -14,7 +14,7 @@ import { Character } from '../entities/Character';
 import { FACTIONS, type FactionId, isFaction, skinFor } from '../factions';
 import type { Player } from '../entities/Player';
 import type { HUD } from '../ui/HUD';
-import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, FactionResult, SaveState } from '../protocol';
+import type { AuthRequest, AuthResult, ChatChannel, ChatMessage, FactionResult, SaveState, SkinResult } from '../protocol';
 import { NETWORK_SYNC_HZ, PLAYER_HEIGHT, SERVER_DEFAULT } from '../constants';
 
 interface RemotePlayerData {
@@ -23,6 +23,7 @@ interface RemotePlayerData {
   position: { x: number; y: number; z: number };
   yaw?: number;
   faction?: FactionId;
+  skin?: string;
   wanted?: number;
 }
 
@@ -88,6 +89,7 @@ class RemotePlayer {
   targetPosition = new Vector3();
   username: string;
   faction: FactionId = 'civilian';
+  skin = '';
   wanted = 0;
   private character: Character | null;
   private tag: NameTag;
@@ -124,7 +126,18 @@ class RemotePlayer {
     if (!roleChanged || !this.character) return;
 
     // New uniform: swap the model, keep the pose of the old one.
-    const next = Character.create(skinFor(faction, this.username));
+    this.refreshModel();
+  }
+
+  setLook(skin: string) {
+    if (skin === this.skin) return;
+    this.skin = skin;
+    this.refreshModel();
+  }
+
+  private refreshModel() {
+    if (!this.character) return;
+    const next = Character.create(skinFor(this.faction, this.username, this.skin));
     if (!next) return;
     this.mesh.remove(this.character.root);
     this.character = next;
@@ -261,7 +274,12 @@ export class Network {
       if (!rp) return;
       rp.targetPosition.set(p.position.x, p.position.y, p.position.z);
       if (p.yaw !== undefined) rp.setYaw(p.yaw);
+      if (typeof p.skin === 'string') rp.setLook(p.skin);
       if (isFaction(p.faction)) rp.setRole(p.faction, p.wanted ?? 0);
+    });
+
+    socket.on('player_skin', (p: { id: string; skin: string }) => {
+      this.remotePlayers.get(p.id)?.setLook(typeof p.skin === 'string' ? p.skin : '');
     });
 
     socket.on('player_faction', (p: { id: string; faction: FactionId }) => {
@@ -436,6 +454,18 @@ export class Network {
     this.clearRemotePlayers();
   }
 
+  async setSkin(skin: string): Promise<SkinResult> {
+    const socket = this.socket;
+    if (!socket || !this.isAuthed) return { ok: false, code: 'offline', message: 'Нет связи с сервером' };
+    return new Promise<SkinResult>((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, code: 'timeout', message: 'Сервер не отвечает' }), 8000);
+      socket.emit('set_skin', { skin }, (r: SkinResult) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
+  }
+
   private clearRemotePlayers() {
     for (const [, rp] of this.remotePlayers) rp.dispose(this.scene);
     this.remotePlayers.clear();
@@ -444,6 +474,7 @@ export class Network {
   private addRemotePlayer(data: RemotePlayerData) {
     if (this.remotePlayers.has(data.id)) return;
     const rp = new RemotePlayer(data.username, this.scene);
+    if (typeof data.skin === 'string') rp.setLook(data.skin);
     if (isFaction(data.faction)) rp.setRole(data.faction, data.wanted ?? 0);
     rp.targetPosition.set(data.position.x, data.position.y, data.position.z);
     rp.position.copy(rp.targetPosition);
