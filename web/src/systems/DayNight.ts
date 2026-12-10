@@ -45,6 +45,8 @@ export class DayNight {
   private readonly fogColor = new Color();
   private fog: FogExp2;
   private bg = new Color();
+  /** Set by Weather: sun dimming (1 = clear), fog thickening (1 = clear), grey tint (0 = none), lightning flash (0..1). */
+  weatherLook = { sun: 1, fog: 1, gray: 0, flash: 0 };
 
   constructor(scene: Scene) {
 
@@ -110,9 +112,11 @@ export class DayNight {
 
     const sc = lerpRGB(prev.sunRGB, next.sunRGB, f);
     this.sun.color.setRGB(sc[0], sc[1], sc[2]);
-    this.sun.intensity = lerp(prev.sunInt, next.sunInt, f) * LIGHT_SCALE;
+    const wl = this.weatherLook;
+    this.sun.intensity = lerp(prev.sunInt, next.sunInt, f) * wl.sun * LIGHT_SCALE;
     const ambInt = lerp(prev.ambInt, next.ambInt, f);
-    this.ambient.intensity = ambInt * LIGHT_SCALE;
+    // Overcast skies light the shade more evenly, so ambient dims less than the sun.
+    this.ambient.intensity = (ambInt * (0.55 + 0.45 * wl.sun) + wl.flash * 0.9) * LIGHT_SCALE;
 
     // Neutral and bright by day, deep blue at night, so shaded walls don't turn navy at noon.
     const day = Math.min(1, Math.max(0, (ambInt - 0.12) / 0.48));
@@ -124,8 +128,11 @@ export class DayNight {
     this.hemi.groundColor.setRGB(ground[0], ground[1], ground[2]);
     this.hemi.intensity = lerp(0.12, 0.6, day) * LIGHT_SCALE;
 
-    const fc = lerpRGB(prev.fogRGB, next.fogRGB, f);
-    const fd = lerp(prev.fogDensity, next.fogDensity, f);
+    const fcRaw = lerpRGB(prev.fogRGB, next.fogRGB, f);
+    // Rain / fog wash the sky out to a grey that follows the time of day's brightness.
+    const lum = (fcRaw[0] + fcRaw[1] + fcRaw[2]) / 3;
+    const fc = lerpRGB(fcRaw, [lum * 0.9 + wl.flash, lum * 0.95 + wl.flash, lum * 1.0 + wl.flash], wl.gray);
+    const fd = lerp(prev.fogDensity, next.fogDensity, f) * wl.fog;
     this.fogColor.setRGB(fc[0], fc[1], fc[2]);
     this.fog.color.copy(this.fogColor);
     this.fog.density = fd;

@@ -1,3 +1,4 @@
+import { Weather, WEATHER_LABEL } from './systems/Weather';
 import {
   ACESFilmicToneMapping,
   Clock,
@@ -49,6 +50,7 @@ export class Game {
   traffic!: Traffic;
   jobs!: Jobs;
   audio!: AudioSystem;
+  weather!: Weather;
   dayNight!: DayNight;
   npcSystem!: NPCSystem;
   weapons!: WeaponSystem;
@@ -94,6 +96,7 @@ export class Game {
     // Audio (context starts suspended until user gesture)
     this.audio = new AudioSystem();
     this.audio.init();
+    this.weather = new Weather(this.scene, this.camera, this.dayNight, this.audio);
     const resumeAudio = () => this.audio.resume();
     document.addEventListener('touchstart', resumeAudio, { once: true });
     document.addEventListener('click', resumeAudio, { once: true });
@@ -309,6 +312,7 @@ export class Game {
     this.physics.step(dt);
 
     // Systems
+    this.weather.update(dt);
     this.dayNight.update(dt, this.player.position);
     this.wanted.update(dt);
     this.player.update(dt, this.input, this.traffic.getVehicles());
@@ -361,7 +365,7 @@ export class Game {
     // HUD
     this.hud.update(this.player, this.economy, this.wanted);
     this.hud.updateOnline(this.network.getPlayerCount());
-    this.hud.updateTime(this.dayNight.getTimeString());
+    this.hud.updateTime(`${WEATHER_LABEL[this.weather.current]} ${this.dayNight.getTimeString()}`);
     const def = this.weapons.getDef();
     this.hud.updateWeapon(
       `${def.emoji} ${def.nameLong}`,

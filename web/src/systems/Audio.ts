@@ -101,6 +101,34 @@ export class AudioSystem {
     this.engineOsc.start();
   }
 
+  private rainGain: GainNode | null = null;
+
+  /** Rain hiss loop; level 0 (silent) .. 1 (downpour). */
+  setRain(level: number): void {
+    if (!this.ctx || !this.master) return;
+    if (!this.rainGain) {
+      if (level <= 0) return;
+      const sr = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, sr * 2, sr);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = 0.4;
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+      src.connect(bp); bp.connect(this.rainGain); this.rainGain.connect(this.master);
+      src.start();
+    }
+    this.rainGain.gain.setTargetAtTime(level * 0.1, this.ctx.currentTime, 0.5);
+  }
+
+  playThunder(): void {
+    this.noise(1.8, 110, 0.7);
+    setTimeout(() => this.noise(1.2, 70, 0.5), 250);
+  }
+
   playFootstep(): void { this.noise(0.07, 400, 0.2); }
   playGunshot(): void { this.noise(0.1, 900, 0.5); setTimeout(() => this.noise(0.06, 300, 0.3), 15); }
   playPunch(): void { this.noise(0.05, 200, 0.35); }
