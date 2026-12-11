@@ -19,6 +19,11 @@ namespace BlackRussia
         };
 
         public bool HasDriver;
+        public bool Enterable = true;
+        /// <summary>When set (and nobody is driving) the car follows AiInput: x = steer, y = throttle.</summary>
+        public bool UseAi;
+        public Vector2 AiInput;
+        public float SpeedLimit = MaxSpeed;
         public float ForwardSpeed { get; private set; }
         Rigidbody rb;
         Transform[] wheels;
@@ -132,11 +137,16 @@ namespace BlackRussia
                 throttle = input.y;
                 steer = input.x;
             }
+            else if (UseAi)
+            {
+                throttle = AiInput.y;
+                steer = AiInput.x;
+            }
 
             // Engine / brake
             if (throttle > 0.05f)
             {
-                float push = ForwardSpeed < -0.5f ? BrakeForce : EngineForce * Mathf.Clamp01(1f - ForwardSpeed / MaxSpeed);
+                float push = ForwardSpeed < -0.5f ? BrakeForce : EngineForce * Mathf.Clamp01(1f - ForwardSpeed / SpeedLimit);
                 rb.AddForce(transform.forward * push * throttle);
             }
             else if (throttle < -0.05f)
@@ -166,7 +176,7 @@ namespace BlackRussia
         {
             // Wheels roll with the car; the front pair turns with the steering.
             spin += ForwardSpeed * Time.deltaTime / 0.35f * Mathf.Rad2Deg;
-            float steer = HasDriver ? InputHub.Move.x : 0f;
+            float steer = HasDriver ? InputHub.Move.x : UseAi ? AiInput.x : 0f;
             steerVisual = Mathf.Lerp(steerVisual, steer * 28f, 10f * Time.deltaTime);
             for (int i = 0; i < 4; i++) wheels[i].localRotation = Quaternion.Euler(spin, 0, 0);
             for (int i = 0; i < 2; i++) frontPivots[i].localRotation = Quaternion.Euler(0, steerVisual, 0);

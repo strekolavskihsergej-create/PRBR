@@ -25,7 +25,7 @@ namespace BlackRussia
 
         Humanoid human;
         int fx, fz, tx, tz;
-        float walkSpeed, speed, pause, runUntil, talkUntil, flipLock;
+        float walkSpeed, speed, pause, runUntil, talkUntil, flipLock, downUntil, downPose;
 
         public static void Spawn(int seed, int count, Transform player)
         {
@@ -98,6 +98,9 @@ namespace BlackRussia
         void Update()
         {
             float dt = Time.deltaTime;
+            if (Time.time < downUntil) { SetPose(1f); return; }
+            if (downPose > 0f) { downPose = Mathf.MoveTowards(downPose, 0f, 3f * dt); SetPose(downPose); return; }
+            CheckHit();
             bool near = watcher == null || (watcher.position - transform.position).sqrMagnitude < 80f * 80f;
 
             if (Time.time < talkUntil || pause > 0f)
@@ -130,6 +133,30 @@ namespace BlackRussia
             if (to.sqrMagnitude > 0.0001f)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(to), 540f * dt);
             if (near) human.Animate(speed, RunSpeed);
+        }
+
+        void SetPose(float t)
+        {
+            // Knocked over: tipped onto the back, no more than that.
+            human.Root.localRotation = Quaternion.Euler(-85f * t, 0f, 0f);
+            human.Root.localPosition = new Vector3(0f, 0.18f * t, 0f);
+        }
+
+        /// <summary>A fast car running into us knocks us down for a few seconds; if the player was at the wheel, that is a crime.</summary>
+        void CheckHit()
+        {
+            foreach (var v in VehicleController.All)
+            {
+                if (Mathf.Abs(v.ForwardSpeed) < 6f) continue;
+                var rel = transform.position - v.transform.position; rel.y = 0f;
+                if (rel.magnitude > 1.7f) continue;
+                downUntil = Time.time + 3.5f;
+                downPose = 1f;
+                runUntil = downUntil + 2f;
+                transform.position += v.transform.forward * Mathf.Sign(v.ForwardSpeed) * 0.8f;
+                if (v.HasDriver) WantedSystem.Report(transform.position, "Сбит пешеход!", false);
+                return;
+            }
         }
 
         /// <summary>True when a fast car heads our way and we are walking towards it; also starts the sprint.</summary>

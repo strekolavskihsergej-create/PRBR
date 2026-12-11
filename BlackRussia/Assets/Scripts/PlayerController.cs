@@ -43,6 +43,7 @@ namespace BlackRussia
                 float best = 4.5f;
                 foreach (var v in VehicleController.All)
                 {
+                    if (!v.Enterable) continue;
                     float d = Vector3.Distance(v.transform.position, transform.position);
                     if (d < best) { best = d; nearCar = v; }
                 }
@@ -72,6 +73,7 @@ namespace BlackRussia
         {
             Vehicle = v;
             v.HasDriver = true;
+            WantedSystem.Report(v.transform.position, "Угон! Вас заметили.", true);
             cc.enabled = false;
             visual.gameObject.SetActive(false);
             if (Rig != null) Rig.Drive(v);
@@ -90,6 +92,17 @@ namespace BlackRussia
             visual.rotation = Quaternion.Euler(0f, v.transform.eulerAngles.y, 0f);
             vertical = 0f;
             if (Rig != null) Rig.Walk(transform);
+        }
+
+        /// <summary>Police take the hero to the station: out of any car, back to the start crossing.</summary>
+        public void Arrest(Vector3 spot)
+        {
+            if (Vehicle != null) Exit();
+            cc.enabled = false;
+            transform.position = spot;
+            cc.enabled = true;
+            vertical = 0f;
+            Speed = 0f;
         }
 
         void Update()

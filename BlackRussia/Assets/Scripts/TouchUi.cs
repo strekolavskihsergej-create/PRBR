@@ -11,7 +11,8 @@ namespace BlackRussia
         public Text MoneyText;
         public Text ObjectiveText;
         public Text ToastText;
-        GameObject actionButton;
+        GameObject actionButton, wantedRoot;
+        Image[] wantedStars;
         Text actionLabel;
         float toastUntil;
         static Sprite circle;
@@ -44,7 +45,42 @@ namespace BlackRussia
             ui.ToastText = Label(root, "Toast", new Vector2(0.5f, 0.62f), Vector2.zero, 64, TextAnchor.MiddleCenter, Palette.Jacket);
             ui.ToastText.text = "";
             ui.MakeActionButton(root);
+            ui.MakeWanted(root);
             return ui;
+        }
+
+        void MakeWanted(RectTransform root)
+        {
+            wantedRoot = new GameObject("Wanted", typeof(RectTransform));
+            var rt = (RectTransform)wantedRoot.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(24f, -96f);
+            rt.sizeDelta = new Vector2(400f, 60f);
+            var label = Label(rt, "WantedLabel", new Vector2(0f, 0.5f), Vector2.zero, 34, TextAnchor.MiddleLeft, Color.white);
+            label.text = "Розыск";
+            wantedStars = new Image[3];
+            for (int i = 0; i < 3; i++)
+            {
+                var go = new GameObject("Star" + i, typeof(RectTransform), typeof(Image));
+                var s = (RectTransform)go.transform;
+                s.SetParent(rt, false);
+                s.anchorMin = s.anchorMax = s.pivot = new Vector2(0f, 0.5f);
+                s.anchoredPosition = new Vector2(170f + i * 52f, 0f);
+                s.sizeDelta = new Vector2(30f, 30f);
+                s.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                wantedStars[i] = go.GetComponent<Image>();
+                wantedStars[i].raycastTarget = false;
+            }
+            wantedRoot.SetActive(false);
+        }
+
+        /// <summary>Shows 0-3 filled diamonds; hides the whole indicator at zero.</summary>
+        public void SetWanted(int level)
+        {
+            wantedRoot.SetActive(level > 0);
+            for (int i = 0; i < wantedStars.Length; i++)
+                wantedStars[i].color = i < level ? Palette.Accent : new Color(1f, 1f, 1f, 0.25f);
         }
 
         void MakeActionButton(RectTransform root)

@@ -13,13 +13,10 @@ namespace BlackRussia
         Vector3 pickup, dropoff;
         int reward;
         Transform marker;
-        long money;
-        const string MoneyKey = "br.money";
 
         void Start()
         {
-            money = PlayerPrefs.GetInt(MoneyKey, 5000);
-            Ui.SetMoney(money);
+            Ui.SetMoney(Wallet.Money);
             marker = MakeMarker();
             NextJob();
         }
@@ -63,9 +60,8 @@ namespace BlackRussia
             }
             else
             {
-                money += reward;
-                PlayerPrefs.SetInt(MoneyKey, (int)money);
-                Ui.SetMoney(money);
+                Wallet.Add(reward);
+                Ui.SetMoney(Wallet.Money);
                 Ui.Toast($"+₽{reward}");
                 NextJob();
             }
