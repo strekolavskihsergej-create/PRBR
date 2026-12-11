@@ -38,6 +38,7 @@ namespace BlackRussia
         {
             VehicleController nearCar = null;
             Pedestrian nearPed = null;
+            QuestNpc nearQuest = null;
             if (Vehicle == null)
             {
                 float best = 4.5f;
@@ -58,12 +59,25 @@ namespace BlackRussia
                 }
             }
 
-            bool pressed = InputHub.TakeAction();
-            if (Ui != null) Ui.SetAction(Vehicle != null ? "Выйти" : nearCar != null ? "Сесть" : nearPed != null ? "Поговорить" : null);
+            if (Vehicle == null && nearCar == null)
+            {
+                float bestQ = 3.2f;
+                foreach (var q in QuestNpc.All)
+                {
+                    float d = Vector3.Distance(q.transform.position, transform.position);
+                    if (d < bestQ) { bestQ = d; nearQuest = q; }
+                }
+            }
+
+            bool dialog = Ui != null && Ui.DialogOpen;
+            bool pressed = InputHub.TakeAction() && !dialog;
+            if (Ui != null)
+                Ui.SetAction(dialog ? null : Vehicle != null ? "Выйти" : nearCar != null ? "Сесть" : (nearQuest != null || nearPed != null) ? "Поговорить" : null);
             if (pressed)
             {
                 if (Vehicle != null) Exit();
                 else if (nearCar != null) Enter(nearCar);
+                else if (nearQuest != null) QuestSystem.Instance?.Talk(nearQuest);
                 else if (nearPed != null && Ui != null) Ui.Toast(nearPed.Talk(transform), 3f);
             }
             if (Vehicle != null) { transform.position = Vehicle.transform.position; Speed = 0f; }

@@ -27,6 +27,8 @@ namespace BlackRussia
             Pedestrian.Spawn(11, 36, player.transform);
             var wanted = new GameObject("Wanted").AddComponent<WantedSystem>();
             wanted.Init(player, ui);
+            var quests = new GameObject("Quests").AddComponent<QuestSystem>();
+            quests.Init(player, ui);
             var jobs = new GameObject("Jobs").AddComponent<JobSystem>();
             jobs.Player = player.transform;
             jobs.Ui = ui;

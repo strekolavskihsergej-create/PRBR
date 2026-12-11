@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
@@ -11,7 +12,9 @@ namespace BlackRussia
         public Text MoneyText;
         public Text ObjectiveText;
         public Text ToastText;
-        GameObject actionButton, wantedRoot;
+        GameObject actionButton, wantedRoot, dialog, yesBtn, noBtn;
+        Text dlgWho, dlgBody, yesTxt, noTxt;
+        System.Action yesCb, noCb;
         Image[] wantedStars;
         Text actionLabel;
         float toastUntil;
@@ -46,7 +49,61 @@ namespace BlackRussia
             ui.ToastText.text = "";
             ui.MakeActionButton(root);
             ui.MakeWanted(root);
+            ui.MakeDialog(root);
             return ui;
+        }
+
+        public bool DialogOpen => dialog != null && dialog.activeSelf;
+
+        void MakeDialog(RectTransform root)
+        {
+            dialog = new GameObject("Dialog", typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)dialog.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 40f);
+            rt.sizeDelta = new Vector2(1400f, 380f);
+            dialog.GetComponent<Image>().color = new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.93f);
+            dlgWho = Label(rt, "Who", new Vector2(0f, 1f), new Vector2(40f, -24f), 44, TextAnchor.UpperLeft, Palette.Jacket);
+            dlgBody = Label(rt, "Body", new Vector2(0f, 1f), new Vector2(40f, -92f), 38, TextAnchor.UpperLeft, Color.white);
+            ((RectTransform)dlgBody.transform).sizeDelta = new Vector2(1320f, 170f);
+            yesBtn = MakeDialogButton(rt, "Yes", new Vector2(-40f, 30f), Palette.Jacket, out yesTxt, true);
+            noBtn = MakeDialogButton(rt, "No", new Vector2(-380f, 30f), Palette.Sidewalk, out noTxt, false);
+            dialog.SetActive(false);
+        }
+
+        GameObject MakeDialogButton(RectTransform parent, string name, Vector2 pos, Color color, out Text label, bool yes)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(320f, 100f);
+            go.GetComponent<Image>().color = color;
+            go.GetComponent<Button>().onClick.AddListener(() => Answer(yes));
+            label = Label(rt, "Label", new Vector2(0.5f, 0.5f), Vector2.zero, 40, TextAnchor.MiddleCenter, Palette.Shadow);
+            return go;
+        }
+
+        /// <summary>Opens the conversation panel. A null <paramref name="no"/> hides the second button.</summary>
+        public void ShowDialog(string who, string text, string yes, string no, System.Action onYes, System.Action onNo)
+        {
+            dlgWho.text = who;
+            dlgBody.text = text;
+            yesTxt.text = yes;
+            noBtn.SetActive(no != null);
+            if (no != null) noTxt.text = no;
+            yesCb = onYes; noCb = onNo;
+            dialog.SetActive(true);
+            dialog.transform.SetAsLastSibling();
+        }
+
+        void Answer(bool yes)
+        {
+            var cb = yes ? yesCb : noCb;
+            dialog.SetActive(false);
+            cb?.Invoke();
         }
 
         void MakeWanted(RectTransform root)
@@ -113,6 +170,15 @@ namespace BlackRussia
         void Update()
         {
             if (ToastText.text.Length > 0 && Time.time > toastUntil) ToastText.text = "";
+            if (DialogOpen)
+            {
+                var kb = Keyboard.current;
+                if (kb != null)
+                {
+                    if (kb.enterKey.wasPressedThisFrame) Answer(true);
+                    else if (kb.escapeKey.wasPressedThisFrame && noBtn.activeSelf) Answer(false);
+                }
+            }
         }
 
         static RectTransform Zone(RectTransform parent, string name, float xMin, float xMax)

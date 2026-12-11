@@ -44,6 +44,10 @@ namespace BlackRussia
 
         void Update()
         {
+            // An NPC quest takes over the objective line and the marker.
+            bool busy = QuestSystem.Busy;
+            if (marker.gameObject.activeSelf == busy) marker.gameObject.SetActive(!busy);
+            if (busy) return;
             var target = phase == Phase.ToPickup ? pickup : dropoff;
             var flat = new Vector3(Player.position.x - target.x, 0f, Player.position.z - target.z);
             float dist = flat.magnitude;
