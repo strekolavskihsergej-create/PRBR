@@ -1,0 +1,166 @@
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+namespace BlackRussia
+{
+    /// <summary>Screen-space UI: floating joystick (left), look pad (right) and the HUD texts. uGUI, never OnGUI.</summary>
+    public class TouchUi : MonoBehaviour
+    {
+        public Text MoneyText;
+        public Text ObjectiveText;
+        public Text ToastText;
+        float toastUntil;
+        static Sprite circle;
+
+        public static TouchUi Create()
+        {
+            if (FindFirstObjectByType<EventSystem>() == null)
+            {
+                var es = new GameObject("EventSystem");
+                es.AddComponent<EventSystem>();
+                es.AddComponent<InputSystemUIInputModule>();
+            }
+
+            var canvasGo = new GameObject("UI");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.matchWidthOrHeight = 0.5f;
+            canvasGo.AddComponent<GraphicRaycaster>();
+            var ui = canvasGo.AddComponent<TouchUi>();
+
+            var root = (RectTransform)canvasGo.transform;
+            Zone(root, "MovePad", 0f, 0.5f).gameObject.AddComponent<VirtualJoystick>();
+            Zone(root, "LookPad", 0.5f, 1f).gameObject.AddComponent<LookPad>();
+
+            ui.MoneyText = Label(root, "Money", new Vector2(0, 1), new Vector2(24, -24), 44, TextAnchor.UpperLeft, Palette.Hex("#FFFFFF"));
+            ui.ObjectiveText = Label(root, "Objective", new Vector2(0.5f, 1), new Vector2(0, -24), 36, TextAnchor.UpperCenter, Palette.Hex("#FFFFFF"));
+            ui.ToastText = Label(root, "Toast", new Vector2(0.5f, 0.62f), Vector2.zero, 64, TextAnchor.MiddleCenter, Palette.Jacket);
+            ui.ToastText.text = "";
+            return ui;
+        }
+
+        public void SetMoney(long money) => MoneyText.text = "₽ " + money.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"));
+        public void SetObjective(string text) => ObjectiveText.text = text;
+        public void Toast(string text, float seconds = 2.2f) { ToastText.text = text; toastUntil = Time.time + seconds; }
+
+        void Update()
+        {
+            if (ToastText.text.Length > 0 && Time.time > toastUntil) ToastText.text = "";
+        }
+
+        static RectTransform Zone(RectTransform parent, string name, float xMin, float xMax)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = new Vector2(xMin, 0f);
+            rt.anchorMax = new Vector2(xMax, 0.85f);
+            rt.offsetMin = rt.offsetMax = Vector2.zero;
+            var img = go.GetComponent<Image>();
+            img.color = new Color(0, 0, 0, 0); // invisible but catches touches
+            return rt;
+        }
+
+        static Text Label(RectTransform parent, string name, Vector2 anchor, Vector2 pos, int size, TextAnchor align, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(Shadow));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = anchor;
+            rt.pivot = anchor;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(1200, size * 1.6f);
+            var t = go.GetComponent<Text>();
+            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            t.fontSize = size;
+            t.alignment = align;
+            t.color = color;
+            t.raycastTarget = false;
+            var sh = go.GetComponent<Shadow>();
+            sh.effectColor = Palette.Shadow;
+            sh.effectDistance = new Vector2(2, -2);
+            return t;
+        }
+
+        public static Sprite Circle()
+        {
+            if (circle != null) return circle;
+            const int n = 128;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x, y), new Vector2(n / 2f, n / 2f)) / (n / 2f);
+                    tex.SetPixel(x, y, new Color(1, 1, 1, Mathf.Clamp01((1f - d) * 16f)));
+                }
+            tex.Apply();
+            circle = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f);
+            return circle;
+        }
+    }
+
+    /// <summary>Floating joystick: appears where the thumb lands on the left half of the screen.</summary>
+    public class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    {
+        RectTransform baseRt, knobRt;
+        RectTransform area;
+        const float Radius = 110f;
+
+        void Awake()
+        {
+            area = (RectTransform)transform;
+            baseRt = MakeDisc("JoyBase", 260, new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.35f));
+            knobRt = MakeDisc("JoyKnob", 120, new Color(Palette.Jacket.r, Palette.Jacket.g, Palette.Jacket.b, 0.85f));
+            knobRt.SetParent(baseRt, false);
+            baseRt.gameObject.SetActive(false);
+        }
+
+        RectTransform MakeDisc(string name, float size, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(transform, false);
+            rt.sizeDelta = new Vector2(size, size);
+            var img = go.GetComponent<Image>();
+            img.sprite = TouchUi.Circle();
+            img.color = color;
+            img.raycastTarget = false;
+            return rt;
+        }
+
+        public void OnPointerDown(PointerEventData e)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(area, e.position, e.pressEventCamera, out var p);
+            baseRt.anchoredPosition = p;
+            knobRt.anchoredPosition = Vector2.zero;
+            baseRt.gameObject.SetActive(true);
+            OnDrag(e);
+        }
+
+        public void OnDrag(PointerEventData e)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(baseRt, e.position, e.pressEventCamera, out var p);
+            var v = Vector2.ClampMagnitude(p, Radius);
+            knobRt.anchoredPosition = v;
+            InputHub.Joystick = v / Radius;
+        }
+
+        public void OnPointerUp(PointerEventData e)
+        {
+            InputHub.Joystick = Vector2.zero;
+            baseRt.gameObject.SetActive(false);
+        }
+    }
+
+    /// <summary>Dragging anywhere on the right half turns the camera.</summary>
+    public class LookPad : MonoBehaviour, IDragHandler, IPointerDownHandler
+    {
+        public void OnPointerDown(PointerEventData e) { }
+        public void OnDrag(PointerEventData e) => InputHub.AddLook(e.delta);
+    }
+}

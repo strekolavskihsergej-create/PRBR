@@ -1,0 +1,57 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace BlackRussia
+{
+    /// <summary>The single source of colours (see ART.md). Never use Color.* or default materials elsewhere.</summary>
+    public static class Palette
+    {
+        public static readonly Color Asphalt = Hex("#59606E");
+        public static readonly Color RoadMark = Hex("#E8D8A0");
+        public static readonly Color Sidewalk = Hex("#A9AFB6");
+        public static readonly Color Grass = Hex("#6A9A5B");
+        public static readonly Color PanelBeige = Hex("#D2BFA0");
+        public static readonly Color PanelBlue = Hex("#8FA3B8");
+        public static readonly Color Brick = Hex("#B5654A");
+        public static readonly Color Roof = Hex("#4A4F5C");
+        public static readonly Color Jacket = Hex("#E0A248");
+        public static readonly Color Skin = Hex("#F2D3B1");
+        public static readonly Color Shadow = Hex("#2B2F3A");
+        public static readonly Color Accent = Hex("#E8453C");
+        public static readonly Color Sun = Hex("#FFE8C8");
+        public static readonly Color SkyTop = Hex("#8FB4D9");
+        public static readonly Color SkyHorizon = Hex("#E9D9C0");
+        public static readonly Color Leaves = Hex("#4F8148");
+        public static readonly Color Trunk = Hex("#6B4F3A");
+
+        public static Color Hex(string hex)
+        {
+            ColorUtility.TryParseHtmlString(hex, out var c);
+            return c;
+        }
+
+        static readonly Dictionary<Color, Material> cache = new Dictionary<Color, Material>();
+
+        /// <summary>A flat, non-shiny URP Lit material in the given palette colour (shared per colour).</summary>
+        public static Material Mat(Color color, float emission = 0f)
+        {
+            var key = emission > 0f ? new Color(color.r, color.g, color.b, 0.5f) : color;
+            if (cache.TryGetValue(key, out var m) && m != null) return m;
+            var shader = GraphicsSettings.currentRenderPipeline != null
+                ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader
+                : Shader.Find("Universal Render Pipeline/Lit");
+            m = new Material(shader) { name = "Palette_" + ColorUtility.ToHtmlStringRGB(color) };
+            m.SetColor("_BaseColor", color);
+            m.SetFloat("_Smoothness", 0f);
+            m.SetFloat("_Metallic", 0f);
+            if (emission > 0f)
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", color * emission);
+            }
+            cache[key] = m;
+            return m;
+        }
+    }
+}
