@@ -24,6 +24,7 @@ namespace BlackRussia
 
             var ui = TouchUi.Create();
             player.Ui = ui;
+            Pedestrian.Spawn(11, 36, player.transform);
             var jobs = new GameObject("Jobs").AddComponent<JobSystem>();
             jobs.Player = player.transform;
             jobs.Ui = ui;
