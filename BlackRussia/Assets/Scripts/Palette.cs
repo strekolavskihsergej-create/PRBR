@@ -24,6 +24,13 @@ namespace BlackRussia
         public static readonly Color SkyHorizon = Hex("#E9D9C0");
         public static readonly Color Leaves = Hex("#4F8148");
         public static readonly Color Trunk = Hex("#6B4F3A");
+        public static readonly Color CarBlue = Hex("#4F86C6");
+        public static readonly Color CarYellow = Hex("#E7C14A");
+        public static readonly Color CarWhite = Hex("#D9DCE0");
+        public static readonly Color CarGreen = Hex("#5E9E6B");
+        public static readonly Color Tyre = Hex("#1E2128");
+        public static readonly Color Glass = Hex("#2F3A4E");
+        public static readonly Color Light = Hex("#FFF2C4");
 
         public static Color Hex(string hex)
         {

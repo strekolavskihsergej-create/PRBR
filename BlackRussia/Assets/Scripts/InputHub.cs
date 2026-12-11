@@ -24,6 +24,18 @@ namespace BlackRussia
             }
         }
 
+        public static bool ActionRequested;
+
+        /// <summary>True once per press of the on-screen action button or the E key.</summary>
+        public static bool TakeAction()
+        {
+            var kb = Keyboard.current;
+            bool key = kb != null && kb.eKey.wasPressedThisFrame;
+            bool tap = ActionRequested;
+            ActionRequested = false;
+            return key || tap;
+        }
+
         public static void AddLook(Vector2 delta) => look += delta;
 
         /// <summary>Look movement accumulated since the last call (pixels); includes the mouse while the right button is held.</summary>

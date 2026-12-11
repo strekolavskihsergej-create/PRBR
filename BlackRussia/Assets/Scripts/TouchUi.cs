@@ -11,6 +11,8 @@ namespace BlackRussia
         public Text MoneyText;
         public Text ObjectiveText;
         public Text ToastText;
+        GameObject actionButton;
+        Text actionLabel;
         float toastUntil;
         static Sprite circle;
 
@@ -41,7 +43,31 @@ namespace BlackRussia
             ui.ObjectiveText = Label(root, "Objective", new Vector2(0.5f, 1), new Vector2(0, -24), 36, TextAnchor.UpperCenter, Palette.Hex("#FFFFFF"));
             ui.ToastText = Label(root, "Toast", new Vector2(0.5f, 0.62f), Vector2.zero, 64, TextAnchor.MiddleCenter, Palette.Jacket);
             ui.ToastText.text = "";
+            ui.MakeActionButton(root);
             return ui;
+        }
+
+        void MakeActionButton(RectTransform root)
+        {
+            actionButton = new GameObject("Action", typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)actionButton.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-70f, 90f);
+            rt.sizeDelta = new Vector2(300f, 140f);
+            var img = actionButton.GetComponent<Image>();
+            img.color = new Color(Palette.Jacket.r, Palette.Jacket.g, Palette.Jacket.b, 0.9f);
+            actionButton.GetComponent<Button>().onClick.AddListener(() => InputHub.ActionRequested = true);
+            actionLabel = Label(rt, "Label", new Vector2(0.5f, 0.5f), Vector2.zero, 52, TextAnchor.MiddleCenter, Palette.Shadow);
+            actionButton.SetActive(false);
+        }
+
+        /// <summary>Shows the contextual action button with this label, or hides it when null.</summary>
+        public void SetAction(string label)
+        {
+            bool show = label != null;
+            if (actionButton.activeSelf != show) actionButton.SetActive(show);
+            if (show && actionLabel.text != label) actionLabel.text = label;
         }
 
         public void SetMoney(long money) => MoneyText.text = "₽ " + money.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"));

@@ -53,6 +53,19 @@ namespace BlackRussia
                 }
             }
 
+            // Invisible walls keep cars and the hero on the slab.
+            float edge = extent * 0.5f - 2f;
+            for (int k = 0; k < 4; k++)
+            {
+                var wall = new GameObject("Boundary" + k);
+                wall.transform.SetParent(root, false);
+                bool alongX = k < 2;
+                float sign = (k % 2 == 0) ? 1f : -1f;
+                wall.transform.localPosition = alongX ? new Vector3(0, 3f, sign * edge) : new Vector3(sign * edge, 3f, 0);
+                var box = wall.AddComponent<BoxCollider>();
+                box.size = alongX ? new Vector3(extent, 6f, 2f) : new Vector3(2f, 6f, extent);
+            }
+
             StaticBatchingUtility.Combine(root.gameObject);
             return root;
         }

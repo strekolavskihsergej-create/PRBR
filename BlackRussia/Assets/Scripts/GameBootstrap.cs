@@ -14,6 +14,7 @@ namespace BlackRussia
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             SetupLight();
             CityBuilder.Build(1337);
+            TrafficSpawner.Spawn(7);
             SetupLook();
 
             var player = PlayerController.Create(new Vector3(0f, 0.2f, 0f));
@@ -22,6 +23,7 @@ namespace BlackRussia
             SetupPostProcessing(Camera.main);
 
             var ui = TouchUi.Create();
+            player.Ui = ui;
             var jobs = new GameObject("Jobs").AddComponent<JobSystem>();
             jobs.Player = player.transform;
             jobs.Ui = ui;

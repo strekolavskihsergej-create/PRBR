@@ -7,6 +7,8 @@ namespace BlackRussia
     public class PlayerController : MonoBehaviour
     {
         public CameraRig Rig;
+        public TouchUi Ui;
+        public VehicleController Vehicle;
         public float WalkSpeed = 4.5f;
         public float RunSpeed = 8f;
         public float Speed { get; private set; }
@@ -58,8 +60,57 @@ namespace BlackRussia
             return go.transform;
         }
 
+        void HandleVehicle()
+        {
+            VehicleController near = null;
+            if (Vehicle == null)
+            {
+                float best = 4.5f;
+                foreach (var v in VehicleController.All)
+                {
+                    float d = Vector3.Distance(v.transform.position, transform.position);
+                    if (d < best) { best = d; near = v; }
+                }
+            }
+
+            bool pressed = InputHub.TakeAction();
+            if (Ui != null) Ui.SetAction(Vehicle != null ? "Выйти" : near != null ? "Сесть" : null);
+            if (pressed)
+            {
+                if (Vehicle != null) Exit();
+                else if (near != null) Enter(near);
+            }
+            if (Vehicle != null) { transform.position = Vehicle.transform.position; Speed = 0f; }
+        }
+
+        void Enter(VehicleController v)
+        {
+            Vehicle = v;
+            v.HasDriver = true;
+            cc.enabled = false;
+            visual.gameObject.SetActive(false);
+            if (Rig != null) Rig.Drive(v);
+        }
+
+        void Exit()
+        {
+            var v = Vehicle;
+            Vehicle = null;
+            v.HasDriver = false;
+            var spot = v.transform.position - v.transform.right * 2.4f;
+            spot.y = 0.2f;
+            transform.position = spot;
+            cc.enabled = true;
+            visual.gameObject.SetActive(true);
+            visual.rotation = Quaternion.Euler(0f, v.transform.eulerAngles.y, 0f);
+            vertical = 0f;
+            if (Rig != null) Rig.Walk(transform);
+        }
+
         void Update()
         {
+            HandleVehicle();
+            if (Vehicle != null) return;
             var input = InputHub.Move;
             var yaw = Rig != null ? Rig.Yaw : 0f;
             var fwd = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
