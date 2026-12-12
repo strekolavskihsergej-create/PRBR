@@ -27,3 +27,7 @@ BlackRussia/sysinfo.txt
 *.keystore
 *.jks
 BlackRussia/Screenshots/
+
+# Сборки
+BlackRussia/Builds/
+BlackRussia/.utmp/
