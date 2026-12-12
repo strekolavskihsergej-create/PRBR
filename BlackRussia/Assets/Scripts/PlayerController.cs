@@ -39,6 +39,7 @@ namespace BlackRussia
             VehicleController nearCar = null;
             Pedestrian nearPed = null;
             QuestNpc nearQuest = null;
+            Place nearPlace = null;
             if (Vehicle == null)
             {
                 float best = 4.5f;
@@ -69,14 +70,28 @@ namespace BlackRussia
                 }
             }
 
+            if (Vehicle == null && nearCar == null)
+            {
+                float bestP = float.MaxValue;
+                foreach (var pl in Place.All)
+                {
+                    float d = Vector3.Distance(pl.transform.position, transform.position);
+                    if (d < pl.Reach && d < bestP) { bestP = d; nearPlace = pl; }
+                }
+            }
+
+            // Walking away from the counter closes its menu.
+            if (Ui != null && Ui.MenuOpen && (nearPlace == null || Vehicle != null)) Ui.CloseMenu();
+
             bool dialog = Ui != null && Ui.DialogOpen;
             bool pressed = InputHub.TakeAction() && !dialog;
             if (Ui != null)
-                Ui.SetAction(dialog ? null : Vehicle != null ? "Выйти" : nearCar != null ? "Сесть" : (nearQuest != null || nearPed != null) ? "Поговорить" : null);
+                Ui.SetAction(dialog ? null : Vehicle != null ? "Выйти" : nearCar != null ? "Сесть" : nearPlace != null ? nearPlace.Prompt : (nearQuest != null || nearPed != null) ? "Поговорить" : null);
             if (pressed)
             {
                 if (Vehicle != null) Exit();
                 else if (nearCar != null) Enter(nearCar);
+                else if (nearPlace != null) nearPlace.Use?.Invoke();
                 else if (nearQuest != null) QuestSystem.Instance?.Talk(nearQuest);
                 else if (nearPed != null && Ui != null) Ui.Toast(nearPed.Talk(transform), 3f);
             }

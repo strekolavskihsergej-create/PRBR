@@ -12,8 +12,13 @@ namespace BlackRussia
         public Text MoneyText;
         public Text ObjectiveText;
         public Text ToastText;
-        GameObject actionButton, wantedRoot, dialog, yesBtn, noBtn;
-        Text dlgWho, dlgBody, yesTxt, noTxt;
+        GameObject actionButton, wantedRoot, dialog, yesBtn, noBtn, menu;
+        Text dlgWho, dlgBody, yesTxt, noTxt, menuWho, menuBody;
+        GameObject[] menuBtns;
+        Text[] menuTxt;
+        System.Action<int> menuCb;
+        Image[] needFill;
+        public RectTransform Root { get; private set; }
         System.Action yesCb, noCb;
         Image[] wantedStars;
         Text actionLabel;
@@ -40,6 +45,7 @@ namespace BlackRussia
             var ui = canvasGo.AddComponent<TouchUi>();
 
             var root = (RectTransform)canvasGo.transform;
+            ui.Root = root;
             Zone(root, "MovePad", 0f, 0.5f).gameObject.AddComponent<VirtualJoystick>();
             Zone(root, "LookPad", 0.5f, 1f).gameObject.AddComponent<LookPad>();
 
@@ -50,10 +56,145 @@ namespace BlackRussia
             ui.MakeActionButton(root);
             ui.MakeWanted(root);
             ui.MakeDialog(root);
+            ui.MakeMenu(root);
+            ui.MakeNeeds(root);
             return ui;
         }
 
-        public bool DialogOpen => dialog != null && dialog.activeSelf;
+        public bool DialogOpen => (dialog != null && dialog.activeSelf) || (menu != null && menu.activeSelf);
+        public bool MenuOpen => menu != null && menu.activeSelf;
+
+        const int MenuMax = 5;
+
+        void MakeMenu(RectTransform root)
+        {
+            menu = new GameObject("Menu", typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)menu.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 40f);
+            rt.sizeDelta = new Vector2(1500f, 460f);
+            menu.GetComponent<Image>().color = new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.95f);
+            menuWho = Label(rt, "Who", new Vector2(0f, 1f), new Vector2(40f, -24f), 44, TextAnchor.UpperLeft, Palette.Jacket);
+            menuBody = Label(rt, "Body", new Vector2(0f, 1f), new Vector2(40f, -92f), 36, TextAnchor.UpperLeft, Color.white);
+            ((RectTransform)menuBody.transform).sizeDelta = new Vector2(1420f, 170f);
+            menuBtns = new GameObject[MenuMax];
+            menuTxt = new Text[MenuMax];
+            for (int i = 0; i < MenuMax; i++)
+            {
+                int idx = i;
+                var go = new GameObject("Opt" + i, typeof(RectTransform), typeof(Image), typeof(Button));
+                var b = (RectTransform)go.transform;
+                b.SetParent(rt, false);
+                b.anchorMin = b.anchorMax = b.pivot = new Vector2(0f, 0f);
+                go.GetComponent<Image>().color = Palette.Jacket;
+                go.GetComponent<Button>().onClick.AddListener(() => PickMenu(idx));
+                menuTxt[i] = Label(b, "Label", new Vector2(0.5f, 0.5f), Vector2.zero, 34, TextAnchor.MiddleCenter, Palette.Shadow);
+                menuTxt[i].horizontalOverflow = HorizontalWrapMode.Wrap;
+                ((RectTransform)menuTxt[i].transform).sizeDelta = new Vector2(250f, 110f);
+                menuBtns[i] = go;
+            }
+            menu.SetActive(false);
+        }
+
+        /// <summary>Opens a list of choices (job centre, ATM, shop, gang). The last option is normally "Закрыть".</summary>
+        public void ShowMenu(string who, string text, string[] options, System.Action<int> onPick)
+        {
+            menuWho.text = who;
+            menuBody.text = text;
+            menuCb = onPick;
+            int n = Mathf.Min(options.Length, MenuMax);
+            float w = (1500f - 80f - (n - 1) * 20f) / n;
+            for (int i = 0; i < MenuMax; i++)
+            {
+                menuBtns[i].SetActive(i < n);
+                if (i >= n) continue;
+                var rt = (RectTransform)menuBtns[i].transform;
+                rt.sizeDelta = new Vector2(w, 130f);
+                rt.anchoredPosition = new Vector2(40f + i * (w + 20f), 30f);
+                menuTxt[i].text = options[i];
+                ((RectTransform)menuTxt[i].transform).sizeDelta = new Vector2(w - 20f, 120f);
+            }
+            menu.SetActive(true);
+            menu.transform.SetAsLastSibling();
+        }
+
+        public void SetMenuText(string text) => menuBody.text = text;
+        public void CloseMenu() { if (menu != null) menu.SetActive(false); }
+
+        void PickMenu(int i)
+        {
+            // The callback decides whether the menu stays open (ATM) or closes itself with CloseMenu().
+            menuCb?.Invoke(i);
+        }
+
+        void MakeNeeds(RectTransform root)
+        {
+            needFill = new Image[2];
+            string[] names = { "Сытость", "Жажда" };
+            Color[] cols = { Palette.Brick, Palette.CarBlue };
+            for (int i = 0; i < 2; i++)
+            {
+                float y = -176f - i * 44f;
+                var l = Label(root, "NeedLabel" + i, new Vector2(0f, 1f), new Vector2(24f, y), 28, TextAnchor.MiddleLeft, Color.white);
+                l.text = names[i];
+                ((RectTransform)l.transform).sizeDelta = new Vector2(170f, 40f);
+                var back = new GameObject("NeedBack" + i, typeof(RectTransform), typeof(Image));
+                var br = (RectTransform)back.transform;
+                br.SetParent(root, false);
+                br.anchorMin = br.anchorMax = br.pivot = new Vector2(0f, 1f);
+                br.anchoredPosition = new Vector2(200f, y - 6f);
+                br.sizeDelta = new Vector2(220f, 26f);
+                back.GetComponent<Image>().color = new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.6f);
+                back.GetComponent<Image>().raycastTarget = false;
+                var fill = new GameObject("NeedFill" + i, typeof(RectTransform), typeof(Image));
+                var fr = (RectTransform)fill.transform;
+                fr.SetParent(br, false);
+                fr.anchorMin = new Vector2(0f, 0f);
+                fr.anchorMax = new Vector2(1f, 1f);
+                fr.pivot = new Vector2(0f, 0.5f);
+                fr.offsetMin = new Vector2(3f, 3f);
+                fr.offsetMax = new Vector2(-3f, -3f);
+                needFill[i] = fill.GetComponent<Image>();
+                needFill[i].color = cols[i];
+                needFill[i].type = Image.Type.Filled;
+                needFill[i].fillMethod = Image.FillMethod.Horizontal;
+                needFill[i].raycastTarget = false;
+            }
+        }
+
+        /// <summary>Hunger and thirst, each 0..1 (1 = full).</summary>
+        public void SetNeeds(float food, float water)
+        {
+            if (needFill == null) return;
+            needFill[0].fillAmount = food;
+            needFill[1].fillAmount = water;
+            needFill[0].color = food < 0.2f ? Palette.Accent : Palette.Brick;
+            needFill[1].color = water < 0.2f ? Palette.Accent : Palette.CarBlue;
+        }
+
+        /// <summary>A small always-visible button (map, ...) in the top-right corner.</summary>
+        public Button AddCornerButton(string label, int slot, System.Action onClick)
+        {
+            var b = MakeButton(Root, "Corner" + label, label, new Vector2(1f, 1f), new Vector2(-24f - slot * 230f, -24f), new Vector2(210f, 90f), new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.8f), Color.white, 36);
+            b.onClick.AddListener(() => onClick());
+            return b;
+        }
+
+        public static Button MakeButton(RectTransform parent, string name, string label, Vector2 anchor, Vector2 pos, Vector2 size, Color fill, Color text, int fontSize)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = anchor;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            go.GetComponent<Image>().color = fill;
+            var t = Label(rt, "Label", new Vector2(0.5f, 0.5f), Vector2.zero, fontSize, TextAnchor.MiddleCenter, text);
+            ((RectTransform)t.transform).sizeDelta = size;
+            t.text = label;
+            return go.GetComponent<Button>();
+        }
 
         void MakeDialog(RectTransform root)
         {
@@ -170,7 +311,12 @@ namespace BlackRussia
         void Update()
         {
             if (ToastText.text.Length > 0 && Time.time > toastUntil) ToastText.text = "";
-            if (DialogOpen)
+            if (MenuOpen)
+            {
+                var kb = Keyboard.current;
+                if (kb != null && kb.escapeKey.wasPressedThisFrame) { CloseMenu(); }
+            }
+            else if (DialogOpen)
             {
                 var kb = Keyboard.current;
                 if (kb != null)
@@ -194,7 +340,7 @@ namespace BlackRussia
             return rt;
         }
 
-        static Text Label(RectTransform parent, string name, Vector2 anchor, Vector2 pos, int size, TextAnchor align, Color color)
+        public static Text Label(RectTransform parent, string name, Vector2 anchor, Vector2 pos, int size, TextAnchor align, Color color)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Text), typeof(Shadow));
             var rt = (RectTransform)go.transform;

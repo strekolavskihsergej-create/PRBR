@@ -36,6 +36,9 @@ namespace BlackRussia
         public static readonly Color[] NpcCloth = { Hex("#C95A49"), Hex("#4F86C6"), Hex("#6FA37B"), Hex("#8E6BB0"), Hex("#D9C46B"), Hex("#4C5A78"), Hex("#D88A5C") };
         public static readonly Color[] NpcPants = { Hex("#2B2F3A"), Hex("#3F4E6B"), Hex("#5A4A3A"), Hex("#6B7280") };
         public static readonly Color[] NpcHair = { Hex("#2B2F3A"), Hex("#5A3E2B"), Hex("#C7A15A"), Hex("#8A8F98") };
+        // Gangs: Grove, Ballas, Vagos; neutral districts are grey. Used by the map, flags and gang members.
+        public static readonly Color[] GangColor = { Hex("#4FA36B"), Hex("#9B59C9"), Hex("#E7B83A") };
+        public static readonly Color GangNeutral = Hex("#8A8F98");
         public static readonly Color[] NpcSkin = { Hex("#F2D3B1"), Hex("#E8B98F"), Hex("#B98560"), Hex("#8A5A3C") };
 
         public static Color Hex(string hex)

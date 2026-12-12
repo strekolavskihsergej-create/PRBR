@@ -1,0 +1,309 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BlackRussia
+{
+    /// <summary>
+    /// Gangs and turf (idea from the np-gangmap territory map and the gang factions of SP-RP). The city is nine districts,
+    /// each held by one of three gangs or by nobody. Join a gang at its leader, then capture districts by holding the flag:
+    /// defenders chase the hero, the police take notice. Owned districts pay into the bank account; rival gangs keep
+    /// grabbing neighbouring districts on their own, so the map keeps moving.
+    /// </summary>
+    public class GangSystem : MonoBehaviour
+    {
+        public static GangSystem Instance;
+        public static bool Busy => Instance != null && Instance.capturing != null;
+
+        public static readonly string[] GangName = { "Грув-стрит", "Баллас", "Вагос" };
+        public static readonly string[] DistrictName = { "Юго-Запад", "Юг", "Юго-Восток", "Запад", "Центр", "Восток", "Северо-Запад", "Север", "Северо-Восток" };
+        static readonly int[] StartOwner = { 0, -1, 1, 0, -1, 1, 2, 2, 2 };
+
+        public const int Gangs = 3, Districts = 9;
+        const string GangKey = "br.gang", TurfKey = "br.turf";
+        const float IncomeEvery = 60f, IncomePerDistrict = 60f, AiEvery = 150f;
+
+        public class District
+        {
+            public int Index, Col, Row; // Col/Row in -1..1
+            public int Owner = -1;
+            public Vector3 Flag;
+            public Place FlagPlace;
+            public readonly List<Member> Members = new List<Member>();
+        }
+
+        public class Member
+        {
+            public Transform Root;
+            public Humanoid Human;
+            public Vector3 Post;
+        }
+
+        public readonly District[] Turf = new District[Districts];
+        public int MyGang { get; private set; } = -1;
+
+        PlayerController player;
+        TouchUi ui;
+        District capturing;
+        float progress, duration, nextIncome, nextAi;
+        Transform membersRoot;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Reset() => Instance = null;
+
+        public static Color ColorOf(int owner) => owner < 0 ? Palette.GangNeutral : Palette.GangColor[owner];
+        public static string NameOf(int owner) => owner < 0 ? "Ничей район" : GangName[owner];
+
+        public int CountOf(int gang)
+        {
+            int n = 0;
+            foreach (var d in Turf) if (d.Owner == gang) n++;
+            return n;
+        }
+
+        public void Init(PlayerController p, TouchUi u)
+        {
+            Instance = this;
+            player = p;
+            ui = u;
+            MyGang = PlayerPrefs.GetInt(GangKey, -1);
+            membersRoot = new GameObject("GangMembers").transform;
+
+            string saved = PlayerPrefs.GetString(TurfKey, "");
+            for (int i = 0; i < Districts; i++)
+            {
+                var d = new District { Index = i, Col = i % 3 - 1, Row = i / 3 - 1 };
+                d.Owner = StartOwner[i];
+                if (saved.Length == Districts && saved[i] >= '0' && saved[i] <= '2') d.Owner = saved[i] - '0';
+                else if (saved.Length == Districts && saved[i] == 'n') d.Owner = -1;
+                // The flag stands on the south-east sidewalk corner of the district's central crossing.
+                d.Flag = new Vector3(84f * d.Col + 8f, 0.3f, 84f * d.Row - 8f);
+                var dd = d;
+                d.FlagPlace = Place.Create(DistrictName[i], "Захватить", "Ф", d.Flag, 0f, ColorOf(d.Owner), () => UseFlag(dd), PlaceStyle.Flag);
+                d.FlagPlace.Reach = 3.6f;
+                Turf[i] = d;
+                RebuildMembers(d);
+            }
+
+            // Leaders: where to join a gang.
+            MakeLeader(0, new Vector3(-76f, 0.3f, 8f), 180f, "character-male-b");
+            MakeLeader(1, new Vector3(76f, 0.3f, -8f), 0f, "character-male-e");
+            MakeLeader(2, new Vector3(-8f, 0.3f, 76f), 90f, "character-male-g");
+
+            nextIncome = Time.time + IncomeEvery;
+            nextAi = Time.time + AiEvery;
+        }
+
+        void MakeLeader(int gang, Vector3 pos, float yaw, string model)
+        {
+            Place.Create("Лидер: " + GangName[gang], "Поговорить", "Г", pos, yaw, Palette.GangColor[gang], () => TalkToLeader(gang), PlaceStyle.Person, model);
+        }
+
+        void Save()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var d in Turf) if (d == null) return; else sb.Append(d.Owner < 0 ? 'n' : (char)('0' + d.Owner));
+            PlayerPrefs.SetString(TurfKey, sb.ToString());
+            PlayerPrefs.SetInt(GangKey, MyGang);
+        }
+
+        // ---- Leaders ----
+
+        void TalkToLeader(int gang)
+        {
+            string stats = $"Районов у банды: {CountOf(gang)} из {Districts}.";
+            if (MyGang == gang)
+            {
+                ui.ShowMenu("Лидер: " + GangName[gang], "Свой человек! " + stats + $"\nКаждый район приносит ₽{IncomePerDistrict:0} в минуту на счёт. Захватывай новые — держись у флага, пока идёт шкала.",
+                    new[] { "Покинуть банду", "Закрыть" }, i =>
+                    {
+                        if (i == 0) { MyGang = -1; Save(); ui.Toast("Вы покинули банду.", 2.5f); }
+                        ui.CloseMenu();
+                    });
+            }
+            else if (MyGang >= 0)
+            {
+                ui.ShowMenu("Лидер: " + GangName[gang], "Ты чужак, ты из «" + GangName[MyGang] + "». Уходи, пока цел.", new[] { "Закрыть" }, i => ui.CloseMenu());
+            }
+            else
+            {
+                ui.ShowMenu("Лидер: " + GangName[gang], "Хочешь в банду? " + stats + "\nБудешь брать районы и получать долю. Но полиция смотрит на такие дела косо.",
+                    new[] { "Вступить", "Закрыть" }, i =>
+                    {
+                        if (i == 0)
+                        {
+                            MyGang = gang; Save();
+                            ui.Toast("Вы в банде «" + GangName[gang] + "»!", 3f);
+                        }
+                        ui.CloseMenu();
+                    });
+            }
+        }
+
+        // ---- Capturing ----
+
+        void UseFlag(District d)
+        {
+            if (capturing != null) return;
+            if (QuestSystem.Busy) { ui.Toast("Сначала закончите задание.", 2.5f); return; }
+            if (MyGang < 0) { ui.Toast("Сначала вступите в банду — поговорите с лидером.", 3f); return; }
+            if (d.Owner == MyGang) { ui.Toast($"{DistrictName[d.Index]}: район вашей банды.", 2.5f); return; }
+            if (player.Vehicle != null) { ui.Toast("Выйдите из машины, чтобы захватить флаг.", 2.5f); return; }
+            capturing = d;
+            progress = 0f;
+            duration = d.Owner < 0 ? 15f : 25f;
+            ui.Toast(d.Owner < 0 ? "Захват района!" : $"Захват у «{GangName[d.Owner]}»! Защитники идут!", 3f);
+        }
+
+        void StopCapture(string toast)
+        {
+            var d = capturing;
+            capturing = null;
+            ui.SetObjective("");
+            if (d != null)
+                foreach (var m in d.Members)
+                {
+                    m.Root.SetPositionAndRotation(m.Post, Quaternion.Euler(0f, 180f, 0f));
+                    m.Human.Animate(0f, 1f);
+                }
+            if (toast != null) ui.Toast(toast, 3f);
+        }
+
+        void Finish(District d)
+        {
+            bool wasRival = d.Owner >= 0;
+            SetOwner(d, MyGang);
+            Wallet.Add(300);
+            ui.SetMoney(Wallet.Money);
+            StopCapture($"Район «{DistrictName[d.Index]}» ваш!  +₽300");
+            // The police only notice once the shooting is over: a stationary capture must not end in arrest halfway.
+            if (wasRival) WantedSystem.Report(d.Flag, "Бандитские разборки!", true);
+        }
+
+        void SetOwner(District d, int owner)
+        {
+            d.Owner = owner;
+            d.FlagPlace.SetTint(ColorOf(owner));
+            RebuildMembers(d);
+            Save();
+        }
+
+        void RebuildMembers(District d)
+        {
+            foreach (var m in d.Members) if (m.Root != null) Destroy(m.Root.gameObject);
+            d.Members.Clear();
+            if (d.Owner < 0) return;
+            // The flag is a corner post: one guard along each of the two sidewalks.
+            Vector3[] offsets = { new Vector3(2.5f, 0f, 0f), new Vector3(0f, 0f, -2.5f) };
+            string[] models = { "character-male-c", "character-male-a" };
+            for (int i = 0; i < 2; i++)
+            {
+                var go = new GameObject("Member " + GangName[d.Owner]);
+                go.transform.SetParent(membersRoot, false);
+                var pos = d.Flag + offsets[i];
+                go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, 180f, 0f));
+                var h = Humanoid.Build(go.transform, ColorOf(d.Owner), Palette.NpcPants[0], Palette.NpcHair[0], Palette.Skin, models[i]);
+                // A tinted diamond above the head is the gang colour; the models share one palette texture.
+                var mark = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                mark.name = "GangMark";
+                Destroy(mark.GetComponent<Collider>());
+                mark.GetComponent<Renderer>().sharedMaterial = Palette.Mat(ColorOf(d.Owner), 1.2f);
+                mark.transform.SetParent(go.transform, false);
+                mark.transform.localPosition = new Vector3(0f, 2.55f, 0f);
+                mark.transform.localScale = Vector3.one * 0.3f;
+                mark.transform.localRotation = Quaternion.Euler(35f, 0f, 45f);
+                h.Animate(0f, 1f);
+                d.Members.Add(new Member { Root = go.transform, Human = h, Post = pos });
+            }
+        }
+
+        // ---- Rival gangs fight over the map on their own ----
+
+        void AiTurn()
+        {
+            var options = new List<KeyValuePair<District, int>>();
+            for (int g = 0; g < Gangs; g++)
+            {
+                if (g == MyGang) continue;
+                foreach (var d in Turf)
+                {
+                    if (d.Owner == g) continue;
+                    foreach (var n in Turf)
+                        if (n.Owner == g && Mathf.Abs(n.Col - d.Col) + Mathf.Abs(n.Row - d.Row) == 1) { options.Add(new KeyValuePair<District, int>(d, g)); break; }
+                }
+            }
+            if (options.Count == 0) return;
+            // Neutral districts are easier prey than a rival's.
+            var pick = options[Random.Range(0, options.Count)];
+            for (int tries = 0; tries < 3 && pick.Key.Owner >= 0; tries++) pick = options[Random.Range(0, options.Count)];
+            var target = pick.Key;
+            if (target == capturing) return;
+            int prev = target.Owner;
+            SetOwner(target, pick.Value);
+            if (prev == MyGang && MyGang >= 0) ui.Toast($"«{GangName[pick.Value]}» отбили ваш район «{DistrictName[target.Index]}»!", 4f);
+        }
+
+        // ---- Per-frame ----
+
+        void Update()
+        {
+            if (player == null) return;
+
+            // Flag prompt reflects what pressing it will do.
+            foreach (var d in Turf)
+                d.FlagPlace.Prompt = MyGang < 0 ? "Осмотреть" : d.Owner == MyGang ? "Район банды" : "Захватить";
+
+            if (capturing != null) UpdateCapture();
+
+            if (Time.time >= nextIncome)
+            {
+                nextIncome = Time.time + IncomeEvery;
+                int n = MyGang >= 0 ? CountOf(MyGang) : 0;
+                if (n > 0)
+                {
+                    long pay = Mathf.RoundToInt(n * IncomePerDistrict);
+                    Bank.Pay(pay);
+                    ui.Toast($"Банда принесла ₽{pay} — на счёт", 2.5f);
+                }
+            }
+            if (Time.time >= nextAi) { nextAi = Time.time + AiEvery; AiTurn(); }
+        }
+
+        void UpdateCapture()
+        {
+            var d = capturing;
+            var pp = player.transform.position;
+            var flat = new Vector3(pp.x - d.Flag.x, 0f, pp.z - d.Flag.z);
+            if (player.Vehicle != null || flat.magnitude > 12f) { StopCapture("Захват сорван — вы отошли от флага."); return; }
+
+            progress += Time.deltaTime;
+            ui.SetObjective($"Захват «{DistrictName[d.Index]}»  ·  {Mathf.RoundToInt(progress / duration * 100f)}%  ·  держитесь у флага!");
+
+            // Defenders run at the hero after a short grace period; a hit ends the capture.
+            // They are slower than a walking hero, so the capture is won by circling the flag.
+            if (d.Owner >= 0 && progress > 3f)
+            foreach (var m in d.Members)
+            {
+                var to = new Vector3(pp.x - m.Root.position.x, 0f, pp.z - m.Root.position.z);
+                float dist = to.magnitude;
+                if (dist < 1.3f)
+                {
+                    long loot = System.Math.Min(Wallet.Money, 200);
+                    Wallet.Add(-loot);
+                    ui.SetMoney(Wallet.Money);
+                    StopCapture($"Вас избили и обчистили! −₽{loot}");
+                    return;
+                }
+                var step = to.normalized * Mathf.Min(3.2f * Time.deltaTime, dist);
+                var np = m.Root.position + step;
+                np.y = pp.y;
+                m.Root.position = np;
+                if (dist > 0.05f) m.Root.rotation = Quaternion.LookRotation(to.normalized, Vector3.up);
+                m.Human.Animate(3.2f, 6f);
+            }
+
+            if (progress >= duration) Finish(d);
+        }
+
+        void OnDestroy() => Save();
+    }
+}

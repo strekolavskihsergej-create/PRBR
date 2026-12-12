@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace BlackRussia
 {
-    /// <summary>The hero's money. Stored locally for now; Cloud Save comes once the backend services are switched on.</summary>
+    /// <summary>The hero's cash. Stored locally for now; Cloud Save comes once the backend services are switched on.</summary>
     public static class Wallet
     {
         const string Key = "br.money";
@@ -25,6 +25,59 @@ namespace BlackRussia
         {
             money = System.Math.Max(0L, Money + delta);
             PlayerPrefs.SetInt(Key, (int)System.Math.Min(money, int.MaxValue));
+        }
+    }
+
+    /// <summary>
+    /// The bank account (idea from the FiveM RP boilerplate "banking" resource). Money here is safe from police fines;
+    /// cash is not. Deposits and withdrawals happen at an ATM.
+    /// </summary>
+    public static class Bank
+    {
+        const string Key = "br.bank";
+        static long balance = -1;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void Reset() => balance = -1;
+
+        public static long Balance
+        {
+            get
+            {
+                if (balance < 0) balance = PlayerPrefs.GetInt(Key, 0);
+                return balance;
+            }
+        }
+
+        static void Save() => PlayerPrefs.SetInt(Key, (int)System.Math.Min(balance, int.MaxValue));
+
+        /// <summary>Moves up to <paramref name="amount"/> from cash to the account; returns what actually moved.</summary>
+        public static long Deposit(long amount)
+        {
+            amount = System.Math.Min(amount, Wallet.Money);
+            if (amount <= 0) return 0;
+            balance = Balance + amount;
+            Wallet.Add(-amount);
+            Save();
+            return amount;
+        }
+
+        /// <summary>Moves up to <paramref name="amount"/> from the account to cash; returns what actually moved.</summary>
+        public static long Withdraw(long amount)
+        {
+            amount = System.Math.Min(amount, Balance);
+            if (amount <= 0) return 0;
+            balance = Balance - amount;
+            Wallet.Add(amount);
+            Save();
+            return amount;
+        }
+
+        /// <summary>Money paid straight into the account (salaries, territory income).</summary>
+        public static void Pay(long amount)
+        {
+            balance = Balance + System.Math.Max(0L, amount);
+            Save();
         }
     }
 }

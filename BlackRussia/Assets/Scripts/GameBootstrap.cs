@@ -32,6 +32,14 @@ namespace BlackRussia
             var jobs = new GameObject("Jobs").AddComponent<JobSystem>();
             jobs.Player = player.transform;
             jobs.Ui = ui;
+
+            // RP layer: needs, job centre / ATMs / shops, gangs and turf, then the map that shows all of it.
+            var needs = new GameObject("Needs").AddComponent<NeedsSystem>();
+            needs.Init(player, ui);
+            CityServices.Init(ui);
+            var gangs = new GameObject("Gangs").AddComponent<GangSystem>();
+            gangs.Init(player, ui);
+            CityMap.Create(ui, player.transform);
         }
 
         static void SetupLight()

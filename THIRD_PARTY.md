@@ -9,6 +9,18 @@
 | City Kit (Suburban) 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Suburban/` | Частные дома и деревья |
 | Mini Characters 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Characters/` | Герой, прохожие, заказчики, анимации ходьбы и бега |
 
+## Идеи из чужих репозиториев (код не копировался)
+
+Эти репозитории написаны для серверов на Lua, Pawn и JS. Код из них в проект не попал: в Unity они не работают. Из них взяты только игровые идеи, а реализация написана с нуля на C#. Лицензия на идеи не распространяется, поэтому в таблице отмечено, что у репозитория сказано о лицензии.
+
+| Репозиторий | Лицензия | Что взято как идея | Где реализовано у нас |
+|---|---|---|---|
+| xchopin/FiveM-RP-Boilerplate | не указана | Работы (таксист, дальнобойщик, сбор), зарплата, банк, голод и жажда, магазины еды | `JobSystem.cs`, `Wallet.cs` (Bank), `NeedsSystem.cs`, `CityServices.cs` |
+| skyrossm/np-gangmap | WTFPL | Карта районов с цветами банд | `CityMap.cs`, `GangSystem.cs` |
+| DignitySAMP/SP-RP | не указана | Банды и фракции, районы | `GangSystem.cs` |
+
+Не использованы и не скачивались: `Riddlesonnet9830/grand-theft-auto-mod-rpocket-team` и `SpiritipGhost95397/v-rpocket-core-framework-fivem` (приманка с запуском архива «от администратора», признаки вредоноса) и `Parad1st/Black-Russia-Source` (чужой лаунчер и клиент коммерческой игры, к Unity отношения не имеет, нужные ему «файлы игры» лежат на Google Drive).
+
 ## Откуда взято
 
 Файлы наборов Kenney скачаны с зеркала на OpenGameArt (страницы `car-kit`, `city-kit-commercial`, `city-kit-suburban`, `mini-character-1`), потому что сайт kenney.nl не отдаёт файлы скриптам. В каждой папке лежит `License.txt` из архива, в нём указано CC0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Kenney (www.kenney.nl)».
