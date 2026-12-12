@@ -35,8 +35,45 @@ namespace BlackRussia.EditorTools
                 EditorApplication.Exit(s.result == BuildResult.Succeeded ? 0 : 1);
         }
 
+        // Материалы-образцы для Palette.Mat: без них в APK шейдер вырезается и всё рисуется розовым.
+        public static void EnsureMaterials()
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) { Debug.LogError("[AndroidBuild] URP/Lit не найден"); return; }
+            Directory.CreateDirectory("Assets/Resources/Palette");
+            Make("Assets/Resources/Palette/BaseLit.mat", shader, false);
+            Make("Assets/Resources/Palette/BaseLitEmissive.mat", shader, true);
+            AssetDatabase.SaveAssets();
+        }
+
+        static void Make(string path, Shader shader, bool emissive)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m == null)
+            {
+                m = new Material(shader);
+                AssetDatabase.CreateAsset(m, path);
+            }
+            m.shader = shader;
+            m.SetColor("_BaseColor", Color.white);
+            m.SetFloat("_Smoothness", 0f);
+            m.SetFloat("_Metallic", 0f);
+            if (emissive)
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", Color.white);
+                m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            }
+            else
+            {
+                m.DisableKeyword("_EMISSION");
+            }
+            EditorUtility.SetDirty(m);
+        }
+
         public static void ApplySettings()
         {
+            EnsureMaterials();
             PlayerSettings.companyName = "BlackRussia";
             PlayerSettings.productName = "Black Russia";
             PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, PackageId);

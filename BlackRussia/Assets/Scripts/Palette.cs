@@ -51,10 +51,16 @@ namespace BlackRussia
         {
             var key = emission > 0f ? new Color(color.r, color.g, color.b, 0.5f) : color;
             if (cache.TryGetValue(key, out var m) && m != null) return m;
-            var shader = GraphicsSettings.currentRenderPipeline != null
-                ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader
-                : Shader.Find("Universal Render Pipeline/Lit");
-            m = new Material(shader) { name = "Palette_" + ColorUtility.ToHtmlStringRGB(color) };
+            // Образцы лежат в Resources: так шейдер URP/Lit и его варианты попадают в сборку.
+            // Материал, созданный только из кода, в APK становится розовым (варианты вырезаются).
+            var template = Resources.Load<Material>(emission > 0f ? "Palette/BaseLitEmissive" : "Palette/BaseLit");
+            if (template != null)
+                m = new Material(template);
+            else
+                m = new Material(GraphicsSettings.currentRenderPipeline != null
+                    ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader
+                    : Shader.Find("Universal Render Pipeline/Lit"));
+            m.name = "Palette_" + ColorUtility.ToHtmlStringRGB(color);
             m.SetColor("_BaseColor", color);
             m.SetFloat("_Smoothness", 0f);
             m.SetFloat("_Metallic", 0f);
