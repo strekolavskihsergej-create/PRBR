@@ -62,6 +62,14 @@ namespace BlackRussia
             NextJob();
         }
 
+        /// <summary>Re-reads the saved job after a cloud load.</summary>
+        public void Reload()
+        {
+            Current = (JobKind)PlayerPrefs.GetInt(JobKey, (int)JobKind.Courier);
+            nextPay = Time.time + PaycheckEvery;
+            NextJob();
+        }
+
         public void SetJob(JobKind k)
         {
             if (k == Current) { Ui.Toast("Вы уже работаете: " + Name(k), 2f); return; }

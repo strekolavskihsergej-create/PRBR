@@ -93,6 +93,22 @@ namespace BlackRussia
             nextAi = Time.time + AiEvery;
         }
 
+        /// <summary>Re-reads the gang and district owners after a cloud load.</summary>
+        public void Reload()
+        {
+            MyGang = PlayerPrefs.GetInt(GangKey, -1);
+            string saved = PlayerPrefs.GetString(TurfKey, "");
+            if (saved.Length != Districts) return;
+            for (int i = 0; i < Districts; i++)
+            {
+                int owner = saved[i] == 'n' ? -1 : saved[i] - '0';
+                if (owner < -1 || owner >= Gangs) continue;
+                if (Turf[i].Owner != owner && Turf[i] != capturing) SetOwner(Turf[i], owner);
+            }
+            // SetOwner saves the in-memory state as it goes; write the loaded value back once more.
+            PlayerPrefs.SetString(TurfKey, saved);
+        }
+
         void MakeLeader(int gang, Vector3 pos, float yaw, string model)
         {
             Place.Create("Лидер: " + GangName[gang], "Поговорить", "Г", pos, yaw, Palette.GangColor[gang], () => TalkToLeader(gang), PlaceStyle.Person, model);

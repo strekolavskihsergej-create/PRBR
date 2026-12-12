@@ -85,6 +85,13 @@ namespace BlackRussia
             marker.gameObject.SetActive(false);
         }
 
+        /// <summary>Re-reads the finished quests after a cloud load.</summary>
+        public void Reload()
+        {
+            done.Clear();
+            foreach (var id in PlayerPrefs.GetString(DoneKey, "").Split(',')) if (id.Length > 0) done.Add(id);
+        }
+
         Quest Find(string id) => quests.Find(q => q.Id == id);
 
         public void Talk(QuestNpc npc)

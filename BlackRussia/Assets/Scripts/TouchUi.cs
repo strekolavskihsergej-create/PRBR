@@ -18,6 +18,10 @@ namespace BlackRussia
         Text[] menuTxt;
         System.Action<int> menuCb;
         Image[] needFill;
+        GameObject form;
+        Text formTitle, formHint, formMsg, formOkText;
+        InputField formUser, formPass;
+        System.Action<string, string> formCb;
         public RectTransform Root { get; private set; }
         System.Action yesCb, noCb;
         Image[] wantedStars;
@@ -58,10 +62,11 @@ namespace BlackRussia
             ui.MakeDialog(root);
             ui.MakeMenu(root);
             ui.MakeNeeds(root);
+            ui.MakeForm(root);
             return ui;
         }
 
-        public bool DialogOpen => (dialog != null && dialog.activeSelf) || (menu != null && menu.activeSelf);
+        public bool DialogOpen => (dialog != null && dialog.activeSelf) || (menu != null && menu.activeSelf) || (form != null && form.activeSelf);
         public bool MenuOpen => menu != null && menu.activeSelf;
 
         const int MenuMax = 5;
@@ -127,6 +132,86 @@ namespace BlackRussia
             // The callback decides whether the menu stays open (ATM) or closes itself with CloseMenu().
             menuCb?.Invoke(i);
         }
+
+        // ---- Account form: a username and a password field ----
+
+        void MakeForm(RectTransform root)
+        {
+            form = new GameObject("Form", typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)form.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -40f);
+            rt.sizeDelta = new Vector2(1400f, 640f);
+            form.GetComponent<Image>().color = new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.97f);
+            formTitle = Label(rt, "Title", new Vector2(0f, 1f), new Vector2(40f, -24f), 46, TextAnchor.UpperLeft, Palette.Jacket);
+            formHint = Label(rt, "Hint", new Vector2(0f, 1f), new Vector2(40f, -90f), 30, TextAnchor.UpperLeft, Color.white);
+            ((RectTransform)formHint.transform).sizeDelta = new Vector2(1320f, 100f);
+            formUser = MakeInput(rt, "User", "Имя", new Vector2(40f, -200f), false);
+            formPass = MakeInput(rt, "Pass", "Пароль", new Vector2(40f, -300f), true);
+            formMsg = Label(rt, "Msg", new Vector2(0f, 1f), new Vector2(40f, -400f), 30, TextAnchor.UpperLeft, Palette.Accent);
+            ((RectTransform)formMsg.transform).sizeDelta = new Vector2(1320f, 90f);
+            var ok = MakeButton(rt, "Ok", "OK", new Vector2(1f, 0f), new Vector2(-40f, 30f), new Vector2(360f, 110f), Palette.Jacket, Palette.Shadow, 40);
+            formOkText = ok.GetComponentInChildren<Text>();
+            ok.onClick.AddListener(() => formCb?.Invoke(formUser.text, formPass.text));
+            var cancel = MakeButton(rt, "Cancel", "Отмена", new Vector2(1f, 0f), new Vector2(-440f, 30f), new Vector2(360f, 110f), Palette.Sidewalk, Palette.Shadow, 40);
+            cancel.onClick.AddListener(CloseForm);
+            form.SetActive(false);
+        }
+
+        static InputField MakeInput(RectTransform parent, string name, string placeholder, Vector2 pos, bool password)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(InputField));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = new Vector2(1320f, 80f);
+            go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.12f);
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            var text = new GameObject("Text", typeof(RectTransform), typeof(Text));
+            var tr = (RectTransform)text.transform;
+            tr.SetParent(rt, false);
+            tr.anchorMin = Vector2.zero; tr.anchorMax = Vector2.one;
+            tr.offsetMin = new Vector2(20f, 6f); tr.offsetMax = new Vector2(-20f, -6f);
+            var t = text.GetComponent<Text>();
+            t.font = font; t.fontSize = 38; t.alignment = TextAnchor.MiddleLeft; t.color = Color.white; t.supportRichText = false;
+
+            var ph = new GameObject("Placeholder", typeof(RectTransform), typeof(Text));
+            var pr = (RectTransform)ph.transform;
+            pr.SetParent(rt, false);
+            pr.anchorMin = Vector2.zero; pr.anchorMax = Vector2.one;
+            pr.offsetMin = new Vector2(20f, 6f); pr.offsetMax = new Vector2(-20f, -6f);
+            var p = ph.GetComponent<Text>();
+            p.font = font; p.fontSize = 38; p.alignment = TextAnchor.MiddleLeft; p.fontStyle = FontStyle.Italic;
+            p.color = new Color(1f, 1f, 1f, 0.4f); p.text = placeholder;
+
+            var input = go.GetComponent<InputField>();
+            input.textComponent = t;
+            input.placeholder = p;
+            input.contentType = password ? InputField.ContentType.Password : InputField.ContentType.Standard;
+            input.lineType = InputField.LineType.SingleLine;
+            input.characterLimit = 40;
+            return input;
+        }
+
+        /// <summary>Opens the username/password form. The callback gets what the player typed; the form stays open until CloseForm.</summary>
+        public void ShowForm(string title, string hint, string okLabel, System.Action<string, string> onSubmit)
+        {
+            formTitle.text = title;
+            formHint.text = hint;
+            formOkText.text = okLabel;
+            formMsg.text = "";
+            formUser.text = "";
+            formPass.text = "";
+            formCb = onSubmit;
+            form.SetActive(true);
+            form.transform.SetAsLastSibling();
+        }
+
+        public void FormMessage(string text) { if (formMsg != null) formMsg.text = text; }
+        public void CloseForm() { if (form != null) form.SetActive(false); }
 
         void MakeNeeds(RectTransform root)
         {
@@ -316,7 +401,7 @@ namespace BlackRussia
                 var kb = Keyboard.current;
                 if (kb != null && kb.escapeKey.wasPressedThisFrame) { CloseMenu(); }
             }
-            else if (DialogOpen)
+            else if (dialog != null && dialog.activeSelf)
             {
                 var kb = Keyboard.current;
                 if (kb != null)

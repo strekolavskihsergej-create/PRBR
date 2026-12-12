@@ -36,6 +36,13 @@ namespace BlackRussia
             ui.SetNeeds(Food, Water);
         }
 
+        public void Reload()
+        {
+            Food = PlayerPrefs.GetFloat(FoodKey, 0.8f);
+            Water = PlayerPrefs.GetFloat(WaterKey, 0.8f);
+            ui.SetNeeds(Food, Water);
+        }
+
         /// <summary>Eating and drinking. Both amounts are fractions of a full bar.</summary>
         public void Consume(float food, float water)
         {

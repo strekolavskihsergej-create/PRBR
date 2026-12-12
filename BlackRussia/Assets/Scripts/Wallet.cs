@@ -21,6 +21,9 @@ namespace BlackRussia
             }
         }
 
+        /// <summary>Forget the cached value so the next read comes from PlayerPrefs (after a cloud load).</summary>
+        public static void Reload() => money = -1;
+
         public static void Add(long delta)
         {
             money = System.Math.Max(0L, Money + delta);
@@ -48,6 +51,8 @@ namespace BlackRussia
                 return balance;
             }
         }
+
+        public static void Reload() => balance = -1;
 
         static void Save() => PlayerPrefs.SetInt(Key, (int)System.Math.Min(balance, int.MaxValue));
 

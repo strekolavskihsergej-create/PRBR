@@ -40,6 +40,7 @@ namespace BlackRussia
             var gangs = new GameObject("Gangs").AddComponent<GangSystem>();
             gangs.Init(player, ui);
             CityMap.Create(ui, player.transform);
+            new GameObject("Save").AddComponent<SaveSystem>().Init(ui);
         }
 
         static void SetupLight()
