@@ -30,7 +30,7 @@ namespace BlackRussia
         void Awake()
         {
             cc = GetComponent<CharacterController>();
-            human = Humanoid.Build(transform, Palette.Jacket, Palette.Shadow, Palette.Shadow, Palette.Skin);
+            human = Humanoid.Build(transform, Palette.Jacket, Palette.Shadow, Palette.Shadow, Palette.Skin, "character-worker");
             visual = human.Root;
         }
 

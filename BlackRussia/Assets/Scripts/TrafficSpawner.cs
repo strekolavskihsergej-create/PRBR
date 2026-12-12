@@ -34,7 +34,8 @@ namespace BlackRussia
                 int k = rng.Next(spots.Count);
                 var s = spots[k];
                 spots.RemoveAt(k);
-                var car = VehicleController.Create(s.pos, s.yaw, paints[rng.Next(paints.Length)]);
+                var car = VehicleController.Create(s.pos, s.yaw, paints[rng.Next(paints.Length)],
+                    VehicleController.CivilianModels[rng.Next(VehicleController.CivilianModels.Length)]);
                 car.transform.SetParent(root, true);
             }
         }

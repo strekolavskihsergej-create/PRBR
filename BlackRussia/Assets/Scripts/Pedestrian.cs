@@ -44,7 +44,8 @@ namespace BlackRussia
                 go.transform.SetParent(root, false);
                 var p = go.AddComponent<Pedestrian>();
                 p.human = Humanoid.Build(go.transform,
-                    Pick(Palette.NpcCloth, rng), Pick(Palette.NpcPants, rng), Pick(Palette.NpcHair, rng), Pick(Palette.NpcSkin, rng));
+                    Pick(Palette.NpcCloth, rng), Pick(Palette.NpcPants, rng), Pick(Palette.NpcHair, rng), Pick(Palette.NpcSkin, rng),
+                    Humanoid.CitizenModels[rng.Next(Humanoid.CitizenModels.Length)]);
                 p.walkSpeed = 1.2f + (float)rng.NextDouble() * 0.5f;
                 p.fx = rng.Next(xs.Length);
                 p.fz = rng.Next(zs.Length);

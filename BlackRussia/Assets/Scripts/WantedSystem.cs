@@ -120,7 +120,7 @@ namespace BlackRussia
         void SpawnPolice(Vector3 node)
         {
             float yaw = Random.Range(0, 4) * 90f;
-            var car = VehicleController.Create(node, yaw, Palette.CarWhite);
+            var car = VehicleController.Create(node, yaw, Palette.CarWhite, "police");
             car.gameObject.AddComponent<PoliceCar>();
             car.transform.SetParent(root, true);
         }

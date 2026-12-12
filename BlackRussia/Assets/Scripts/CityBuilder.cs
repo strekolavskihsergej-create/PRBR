@@ -19,6 +19,8 @@ namespace BlackRussia
             Crossings.Clear();
             var rng = new System.Random(seed);
             var root = new GameObject("City").transform;
+            // Дома лежат отдельно от статически склеенного города, чтобы камера отсекала их по одному.
+            buildings = new GameObject("Buildings").transform;
             float half = (Blocks - 1) * 0.5f;
             float extent = Blocks * Cell + 40f;
 
@@ -75,6 +77,8 @@ namespace BlackRussia
             double kind = rng.NextDouble();
             if (kind < 0.18) { BuildPark(root, c, rng); return; }
 
+            if (BuildRing(c, rng)) return;
+
             // Courtyard-style block: 1-2 buildings with a flat roof slab each.
             Color[] walls = { Palette.PanelBeige, Palette.PanelBlue, Palette.Brick };
             var wall = walls[rng.Next(walls.Length)];
@@ -93,6 +97,66 @@ namespace BlackRussia
                     Building(root, c + new Vector3(s * (w * 0.5f + 1.5f), 0, 0), new Vector3(w, h, BlockSize - 8f), wc);
                 }
             }
+        }
+
+        static Transform buildings;
+
+        // Модели Kenney City Kit (CC0): коммерческие дома и частные дома.
+        static readonly string[] Commercial = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n" };
+        static readonly string[] Skyscrapers = { "a", "b", "c", "d", "e" };
+        static readonly string[] Houses = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u" };
+
+        /// <summary>Квартал из 8 домов фасадами на улицу и высоткой или двориком в центре. false, если моделей нет.</summary>
+        static bool BuildRing(Vector3 c, System.Random rng)
+        {
+            bool commercial = rng.NextDouble() < 0.6;
+            string kit = commercial ? "Commercial" : "Suburban";
+            string[] names = commercial ? Commercial : Houses;
+            string Pick() => "Kenney/" + kit + "/" + (commercial ? "building-" : "building-type-") + names[rng.Next(names.Length)];
+            if (Resources.Load<GameObject>(Pick()) == null) return false;
+
+            const float inset = 3f;
+            float cell = (BlockSize - inset * 2f) / 3f;
+            float width = cell - 0.6f;
+            for (int gx = -1; gx <= 1; gx++)
+            {
+                for (int gz = -1; gz <= 1; gz++)
+                {
+                    var pos = c + new Vector3(gx * cell, 0.3f, gz * cell);
+                    if (gx == 0 && gz == 0)
+                    {
+                        if (commercial && rng.NextDouble() < 0.6)
+                            PlaceModel("Kenney/Commercial/building-skyscraper-" + Skyscrapers[rng.Next(Skyscrapers.Length)], pos, 0f, width);
+                        else
+                            PlaceModel("Kenney/Suburban/tree-large", pos, rng.Next(4) * 90f, cell * 0.9f);
+                        continue;
+                    }
+                    float yaw = gz != 0 ? (gz > 0 ? 0f : 180f) : (gx > 0 ? 90f : 270f);
+                    PlaceModel(Pick(), pos, yaw, width);
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Ставит модель на землю, масштабирует до заданной ширины и даёт ей коробочный коллайдер.</summary>
+        static void PlaceModel(string path, Vector3 pos, float yaw, float width)
+        {
+            var prefab = Resources.Load<GameObject>(path);
+            if (prefab == null) return;
+            var go = Object.Instantiate(prefab, buildings);
+            go.name = prefab.name;
+            var rs = go.GetComponentsInChildren<Renderer>();
+            if (rs.Length == 0) { Object.Destroy(go); return; }
+            var b = rs[0].bounds;
+            foreach (var r in rs) b.Encapsulate(r.bounds);
+            float s = width / Mathf.Max(b.size.x, b.size.z);
+            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+            go.transform.localScale = Vector3.one * s;
+            if (path.EndsWith("tree-large")) return;
+            var box = go.AddComponent<BoxCollider>();
+            // Границы сняты у начала координат до масштаба, поэтому это локальные размеры модели.
+            box.center = b.center;
+            box.size = b.size;
         }
 
         static void Building(Transform root, Vector3 c, Vector3 size, Color wall)

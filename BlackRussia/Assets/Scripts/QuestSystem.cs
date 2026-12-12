@@ -72,9 +72,9 @@ namespace BlackRussia
                 Radius = 9f, Reward = 2000, TimeLimit = 70f, NeedsCar = true,
             });
 
-            QuestNpc.Create("Дядя Миша", "parcel", misha, 200f, Palette.Brick, Palette.NpcHair[3]);
-            QuestNpc.Create("Алиса", "rush", alisa, 90f, Palette.CarGreen, Palette.NpcHair[1]);
-            QuestNpc.Create("Серёга", "race", serega, 0f, Palette.CarYellow, Palette.NpcHair[0]);
+            QuestNpc.Create("Дядя Миша", "parcel", misha, 200f, Palette.Brick, Palette.NpcHair[3], "character-male-d");
+            QuestNpc.Create("Алиса", "rush", alisa, 90f, Palette.CarGreen, Palette.NpcHair[1], "character-female-b");
+            QuestNpc.Create("Серёга", "race", serega, 0f, Palette.CarYellow, Palette.NpcHair[0], "character-male-f");
 
             var m = GameObject.CreatePrimitive(PrimitiveType.Cube);
             m.name = "QuestMarker";

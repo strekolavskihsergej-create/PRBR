@@ -14,14 +14,14 @@ namespace BlackRussia
         Humanoid human;
         Transform diamond, label;
 
-        public static QuestNpc Create(string title, string questId, Vector3 pos, float yaw, Color jacket, Color hair)
+        public static QuestNpc Create(string title, string questId, Vector3 pos, float yaw, Color jacket, Color hair, string model = null)
         {
             var go = new GameObject("Npc " + title);
             go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
             var npc = go.AddComponent<QuestNpc>();
             npc.Title = title;
             npc.QuestId = questId;
-            npc.human = Humanoid.Build(go.transform, jacket, Palette.NpcPants[1], hair, Palette.Skin);
+            npc.human = Humanoid.Build(go.transform, jacket, Palette.NpcPants[1], hair, Palette.Skin, model);
 
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             var lab = new GameObject("Name");

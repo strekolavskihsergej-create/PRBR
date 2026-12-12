@@ -30,7 +30,13 @@ namespace BlackRussia
         Transform[] frontPivots;
         float spin, steerVisual;
 
-        public static VehicleController Create(Vector3 position, float yaw, Color paint)
+        /// <summary>Модели Kenney Car Kit (CC0) для гражданских машин.</summary>
+        public static readonly string[] CivilianModels = { "sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van", "taxi", "delivery" };
+
+        const float ModelScale = 1.4f;
+        float wheelRadius = 0.35f;
+
+        public static VehicleController Create(Vector3 position, float yaw, Color paint, string model = null)
         {
             var root = new GameObject("Car");
             root.transform.SetPositionAndRotation(position + Vector3.up * 0.5f, Quaternion.Euler(0, yaw, 0));
@@ -47,8 +53,42 @@ namespace BlackRussia
             var mat = new PhysicsMaterial("Car") { dynamicFriction = 0.05f, staticFriction = 0.05f, frictionCombine = PhysicsMaterialCombine.Minimum };
             col.material = mat;
             var v = root.AddComponent<VehicleController>();
-            v.BuildVisual(paint);
+            if (model == null || !v.BuildModelVisual(model)) v.BuildVisual(paint);
             return v;
+        }
+
+        /// <summary>Готовая модель вместо кубиков: кузов и четыре колеса. false, если модели нет.</summary>
+        bool BuildModelVisual(string model)
+        {
+            var prefab = Resources.Load<GameObject>("Kenney/Cars/" + model);
+            if (prefab == null) return false;
+
+            var vis = new GameObject("Visual").transform;
+            vis.SetParent(transform, false);
+            var m = Instantiate(prefab, vis);
+            m.name = "Model";
+            m.transform.localPosition = new Vector3(0f, -0.5f, 0f);
+            m.transform.localScale = Vector3.one * ModelScale;
+            foreach (var c in m.GetComponentsInChildren<Collider>()) Destroy(c);
+
+            wheels = new Transform[4];
+            frontPivots = new Transform[2];
+            string[] names = { "wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right" };
+            for (int i = 0; i < 4; i++)
+            {
+                var w = m.transform.Find(names[i]);
+                if (w == null) { Destroy(vis.gameObject); return false; }
+                // Опора для поворота руля стоит в центре колеса, само колесо крутится внутри неё.
+                var pivot = new GameObject("WheelPivot" + i).transform;
+                pivot.SetParent(m.transform, false);
+                pivot.localPosition = w.localPosition;
+                w.SetParent(pivot, false);
+                w.localPosition = Vector3.zero;
+                wheels[i] = w;
+                if (i < 2) frontPivots[i] = pivot;
+            }
+            wheelRadius = 0.3f * ModelScale;
+            return true;
         }
 
         public static readonly System.Collections.Generic.List<VehicleController> All = new System.Collections.Generic.List<VehicleController>();
@@ -175,7 +215,7 @@ namespace BlackRussia
         void Update()
         {
             // Wheels roll with the car; the front pair turns with the steering.
-            spin += ForwardSpeed * Time.deltaTime / 0.35f * Mathf.Rad2Deg;
+            spin += ForwardSpeed * Time.deltaTime / wheelRadius * Mathf.Rad2Deg;
             float steer = HasDriver ? InputHub.Move.x : UseAi ? AiInput.x : 0f;
             steerVisual = Mathf.Lerp(steerVisual, steer * 28f, 10f * Time.deltaTime);
             for (int i = 0; i < 4; i++) wheels[i].localRotation = Quaternion.Euler(spin, 0, 0);

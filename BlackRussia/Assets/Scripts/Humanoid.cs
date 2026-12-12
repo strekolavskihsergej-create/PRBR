@@ -9,10 +9,40 @@ namespace BlackRussia
         Transform torso, legL, legR, armL, armR;
         float phase;
 
-        public static Humanoid Build(Transform parent, Color jacket, Color pants, Color hair, Color skin)
+        /// <summary>Модели Kenney Mini Characters (CC0) для прохожих.</summary>
+        public static readonly string[] CitizenModels =
+        {
+            "character-male-a", "character-male-b", "character-male-c", "character-male-d", "character-male-e", "character-male-f", "character-male-g",
+            "character-female-a", "character-female-b", "character-female-c", "character-female-d", "character-female-e", "character-female-f",
+        };
+
+        // Модель 0,67 м ростом, по масштабу города нужен человек около 1,8 м.
+        const float ModelScale = 2.7f;
+        Animator anim;
+
+        public static Humanoid Build(Transform parent, Color jacket, Color pants, Color hair, Color skin, string model = null)
         {
             var h = new Humanoid { Root = new GameObject("Visual").transform };
             h.Root.SetParent(parent, false);
+
+            if (model != null)
+            {
+                var prefab = Resources.Load<GameObject>("Kenney/Characters/" + model);
+                var ctrl = Resources.Load<RuntimeAnimatorController>("Kenney/Characters/CharacterAnimator");
+                if (prefab != null && ctrl != null)
+                {
+                    var m = Object.Instantiate(prefab, h.Root);
+                    m.name = "Model";
+                    m.transform.localPosition = Vector3.zero;
+                    m.transform.localScale = Vector3.one * ModelScale;
+                    foreach (var c in m.GetComponentsInChildren<Collider>()) Object.Destroy(c);
+                    if (!m.TryGetComponent(out h.anim)) h.anim = m.AddComponent<Animator>();
+                    h.anim.runtimeAnimatorController = ctrl;
+                    h.anim.applyRootMotion = false;
+                    h.anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                    return h;
+                }
+            }
 
             h.torso = Part(h.Root, "Torso", new Vector3(0, 1.1f, 0), new Vector3(0.62f, 0.7f, 0.36f), jacket);
             Part(h.Root, "Head", new Vector3(0, 1.67f, 0), new Vector3(0.38f, 0.38f, 0.38f), skin).localRotation = Quaternion.Euler(0, 45f, 0);
@@ -48,6 +78,11 @@ namespace BlackRussia
         /// <summary>Walk cycle scaled by speed; at rest the body breathes so nobody reads as a statue.</summary>
         public void Animate(float speed, float maxSpeed)
         {
+            if (anim != null)
+            {
+                anim.SetFloat("Speed", speed, 0.1f, Time.deltaTime);
+                return;
+            }
             if (speed > 0.2f)
             {
                 phase += Time.deltaTime * speed * 1.9f;
