@@ -14,9 +14,8 @@ namespace BlackRussia.EditorTools
         {
             if (!assetPath.StartsWith(Root)) return;
             var importer = (ModelImporter)assetImporter;
-            // Анимации нужны только персонажам
-            if (!assetPath.Contains("/Characters/"))
-                importer.importAnimation = false;
+            // Анимации Kenney не используются: ходьбу делает Humanoid.cs
+            importer.importAnimation = false;
             importer.importCameras = false;
             importer.importLights = false;
         }

@@ -4,10 +4,8 @@
 
 | Что | Автор | Лицензия | Где лежит | Для чего |
 |---|---|---|---|---|
-| Car Kit 3.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Cars/` | Раньше модели машин. Код их больше не грузит: кузова процедурные (`CarBodyBuilder.cs`). Файлы пока лежат в Resources |
 | City Kit (Commercial) 2.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Commercial/` | Здания и небоскрёбы |
 | City Kit (Suburban) 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Suburban/` | Частные дома и деревья |
-| Mini Characters 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Characters/` | Раньше модели людей. Код их больше не грузит: тела процедурные (`HumanBuilder.cs`), ходьба своя (`Humanoid.cs`). Файлы пока лежат в Resources, редактор `CharacterSetup.cs` на них ссылается |
 
 ## Идеи из чужих репозиториев (код не копировался)
 
@@ -23,7 +21,7 @@
 
 ## Откуда взято
 
-Файлы наборов Kenney скачаны с зеркала на OpenGameArt (страницы `car-kit`, `city-kit-commercial`, `city-kit-suburban`, `mini-character-1`), потому что сайт kenney.nl не отдаёт файлы скриптам. В каждой папке лежит `License.txt` из архива, в нём указано CC0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Kenney (www.kenney.nl)».
+Файлы наборов Kenney скачаны с зеркала на OpenGameArt (страницы `city-kit-commercial`, `city-kit-suburban`), потому что сайт kenney.nl не отдаёт файлы скриптам. Наборы Car Kit и Mini Characters удалены из проекта: кузова машин и тела людей теперь строятся кодом (`CarBodyBuilder.cs`, `HumanBuilder.cs`). В каждой папке лежит `License.txt` из архива, в нём указано CC0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Kenney (www.kenney.nl)».
 
 ## Как добавлять новое
 
