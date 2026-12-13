@@ -3,61 +3,81 @@ using UnityEngine;
 namespace BlackRussia
 {
     /// <summary>
-    /// Arcade car: a Rigidbody held up by four ray-cast springs, driven by direct forces.
-    /// Throttle/steer come from InputHub while a driver is inside; otherwise the car just parks.
+    /// A car on Unity's WheelColliders: a spring and damper per wheel, tyre friction curves, rear-wheel drive with
+    /// torque that fades with speed, front-wheel steering with less lock at speed, and anti-roll bars.
+    /// About 1400 kg with a low centre of gravity: the body rolls and dives like a sedan, and the tyres slide past grip.
+    /// Input: InputHub while a driver is inside, otherwise AiInput when UseAi.
+    /// x = steer (-1..1, positive is right); y = throttle (positive is forward, negative brakes or reverses).
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class VehicleController : MonoBehaviour
     {
-        const float SpringRest = 1.5f, Spring = 15000f, Damper = 2200f;
-        const float EngineForce = 9500f, BrakeForce = 16000f, MaxSpeed = 26f, ReverseMax = 8f;
-        const float SteerRate = 1.7f, Grip = 9f;
-        static readonly Vector3[] Corners =
-        {
-            new Vector3(-0.85f, 0.8f, 1.35f), new Vector3(0.85f, 0.8f, 1.35f),
-            new Vector3(-0.85f, 0.8f, -1.35f), new Vector3(0.85f, 0.8f, -1.35f),
-        };
+        const float Mass = 1400f;
+        const float EngineTorque = 1800f;   // N·m, shared by the two rear wheels at full throttle from rest
+        const float ReverseTorque = 700f;   // N·m, shared by the rear wheels in reverse
+        const float ServiceBrake = 2600f;   // N·m per wheel
+        const float EngineBrake = 80f;      // N·m per wheel while coasting
+        const float ParkBrake = 6000f;      // N·m per wheel, held when stopped with no input
+        const float ReverseMax = 8f;        // m/s
+        const float LockAtRest = 32f;       // steering angle in degrees, standing still
+        const float LockAtSpeed = 7f;       // degrees, reached at SpeedForLock
+        const float SpeedForLock = 18f;     // m/s
+        const float AiLockAssist = 2f;      // AI drivers corner at speed with this much extra lock
+        const float SuspensionTravel = 0.22f, Spring = 42000f, Damper = 4200f;
+        const float AntiRollStiffness = 12000f;
+        const float WheelMass = 20f;
+        const float ModelScale = 1.4f;
+        const float DefaultWheelRadius = 0.35f;
 
         public bool HasDriver;
         public bool Enterable = true;
-        /// <summary>When set (and nobody is driving) the car follows AiInput: x = steer, y = throttle.</summary>
+        /// <summary>When set (and nobody is driving) the car follows AiInput.</summary>
         public bool UseAi;
         public Vector2 AiInput;
-        public float SpeedLimit = MaxSpeed;
+        /// <summary>Speed the drive torque tapers to, m/s (26 m/s is about 94 km/h).</summary>
+        public float SpeedLimit = 26f;
         public float ForwardSpeed { get; private set; }
-        Rigidbody rb;
-        Transform[] wheels;
-        Transform[] frontPivots;
-        float spin, steerVisual;
 
         /// <summary>Модели Kenney Car Kit (CC0) для гражданских машин.</summary>
         public static readonly string[] CivilianModels = { "sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van", "taxi", "delivery" };
 
-        const float ModelScale = 1.4f;
-        float wheelRadius = 0.35f;
+        public static readonly System.Collections.Generic.List<VehicleController> All = new System.Collections.Generic.List<VehicleController>();
+
+        static readonly string[] WheelNodes = { "wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right" };
+
+        Rigidbody rb;
+        // Order: front-left, front-right, rear-left, rear-right.
+        readonly WheelCollider[] wheels = new WheelCollider[4];
+        readonly Transform[] steerPivots = new Transform[4];  // sits on the wheel centre, follows suspension and steering
+        readonly Transform[] spinNodes = new Transform[4];    // the wheel mesh, rolls inside its pivot
+        readonly float[] spin = new float[4];
 
         public static VehicleController Create(Vector3 position, float yaw, Color paint, string model = null)
         {
             var root = new GameObject("Car");
-            root.transform.SetPositionAndRotation(position + Vector3.up * 0.5f, Quaternion.Euler(0, yaw, 0));
-            var rb = root.AddComponent<Rigidbody>();
-            rb.mass = 1200f;
-            rb.centerOfMass = new Vector3(0, -0.25f, 0);
-            rb.linearDamping = 0.05f;
-            rb.angularDamping = 1.5f;
-            rb.interpolation = RigidbodyInterpolation.Interpolate;
-            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            var col = root.AddComponent<BoxCollider>();
-            col.center = new Vector3(0, 0.35f, 0);
-            col.size = new Vector3(1.9f, 0.8f, 4.1f);
-            var mat = new PhysicsMaterial("Car") { dynamicFriction = 0.05f, staticFriction = 0.05f, frictionCombine = PhysicsMaterialCombine.Minimum };
-            col.material = mat;
+            // Built unrotated so that the body bounds are in car space; the heading is applied at the end.
+            root.transform.position = position + Vector3.up * 0.5f;
+            var body = root.AddComponent<Rigidbody>();
+            body.mass = Mass;
+            body.linearDamping = 0.02f;
+            body.angularDamping = 0.4f;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             var v = root.AddComponent<VehicleController>();
-            if (model == null || !v.BuildModelVisual(model)) v.BuildVisual(paint);
+            if (model == null || !v.BuildModelVisual(model)) v.BuildPrimitiveVisual(paint);
+            root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             return v;
         }
 
-        /// <summary>Готовая модель вместо кубиков: кузов и четыре колеса. false, если модели нет.</summary>
+        void Awake()
+        {
+            rb = GetComponent<Rigidbody>();
+        }
+
+        void OnEnable() => All.Add(this);
+        void OnDisable() => All.Remove(this);
+
+        /// <summary>Готовая модель Kenney вместо кубиков. false, если модели или колёс нет.</summary>
         bool BuildModelVisual(string model)
         {
             var prefab = Resources.Load<GameObject>("Kenney/Cars/" + model);
@@ -71,47 +91,53 @@ namespace BlackRussia
             m.transform.localScale = Vector3.one * ModelScale;
             foreach (var c in m.GetComponentsInChildren<Collider>()) Destroy(c);
 
-            wheels = new Transform[4];
-            frontPivots = new Transform[2];
-            string[] names = { "wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right" };
+            var nodes = new Transform[4];
             for (int i = 0; i < 4; i++)
             {
-                var w = m.transform.Find(names[i]);
-                if (w == null) { Destroy(vis.gameObject); return false; }
-                // Опора для поворота руля стоит в центре колеса, само колесо крутится внутри неё.
+                nodes[i] = m.transform.Find(WheelNodes[i]);
+                if (nodes[i] == null) { Destroy(vis.gameObject); return false; }
+            }
+
+            // Wheel centres and radius come from the model, so the axles sit where the artist put them.
+            var centers = new Vector3[4];
+            float radius = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                centers[i] = transform.InverseTransformPoint(nodes[i].position);
+                var r = nodes[i].GetComponentInChildren<Renderer>();
+                if (r != null) radius = Mathf.Max(radius, Mathf.Max(r.bounds.extents.y, r.bounds.extents.z));
+            }
+            if (radius < 0.1f) radius = 0.3f * ModelScale;
+
+            // Bounds of the whole model (the car is still unrotated here) for the body collider.
+            var box = new Bounds();
+            bool first = true;
+            foreach (var r in m.GetComponentsInChildren<Renderer>())
+            {
+                if (first) { box = r.bounds; first = false; }
+                else box.Encapsulate(r.bounds);
+            }
+
+            for (int i = 0; i < 4; i++)
+            {
+                // Pivot on the wheel centre: it follows the suspension and the steering; the mesh rolls inside it.
                 var pivot = new GameObject("WheelPivot" + i).transform;
                 pivot.SetParent(m.transform, false);
-                pivot.localPosition = w.localPosition;
-                w.SetParent(pivot, false);
-                w.localPosition = Vector3.zero;
-                wheels[i] = w;
-                if (i < 2) frontPivots[i] = pivot;
+                pivot.position = nodes[i].position;
+                nodes[i].SetParent(pivot, true);
+                nodes[i].localPosition = Vector3.zero;
+                nodes[i].localRotation = Quaternion.identity;
+                steerPivots[i] = pivot;
+                spinNodes[i] = nodes[i];
             }
-            wheelRadius = 0.3f * ModelScale;
+
+            SetupWheels(centers, radius);
+            BuildChassis(transform.InverseTransformPoint(box.min), transform.InverseTransformPoint(box.max), LowestCentre(centers) - radius);
             return true;
         }
 
-        public static readonly System.Collections.Generic.List<VehicleController> All = new System.Collections.Generic.List<VehicleController>();
-        static readonly RaycastHit[] hits = new RaycastHit[8];
-
-        void Awake() { rb = GetComponent<Rigidbody>(); }
-        void OnEnable() => All.Add(this);
-        void OnDisable() => All.Remove(this);
-
-        /// <summary>Distance to the nearest ground below, skipping the car's own collider (the ray starts inside it); -1 if none.</summary>
-        float GroundDistance(Vector3 origin)
-        {
-            int n = Physics.RaycastNonAlloc(origin, -transform.up, hits, SpringRest, ~0, QueryTriggerInteraction.Ignore);
-            float best = -1f;
-            for (int i = 0; i < n; i++)
-            {
-                if (hits[i].rigidbody == rb) continue;
-                if (best < 0f || hits[i].distance < best) best = hits[i].distance;
-            }
-            return best;
-        }
-
-        void BuildVisual(Color paint)
+        /// <summary>Кубики, если модели нет. Колёса и подвеска те же, что у модели.</summary>
+        void BuildPrimitiveVisual(Color paint)
         {
             var vis = new GameObject("Visual").transform;
             vis.SetParent(transform, false);
@@ -124,19 +150,19 @@ namespace BlackRussia
             Part(vis, "TailL", new Vector3(-0.62f, 0.38f, -2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Accent);
             Part(vis, "TailR", new Vector3(0.62f, 0.38f, -2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Accent);
 
-            wheels = new Transform[4];
-            frontPivots = new Transform[2];
+            var centers = new Vector3[4];
             for (int i = 0; i < 4; i++)
             {
-                float x = (i % 2 == 0 ? -1f : 1f) * 0.98f;
-                float z = i < 2 ? 1.35f : -1.35f;
+                centers[i] = new Vector3((i % 2 == 0 ? -1f : 1f) * 0.98f, -0.15f, i < 2 ? 1.35f : -1.35f);
                 var pivot = new GameObject("WheelPivot" + i).transform;
                 pivot.SetParent(vis, false);
-                pivot.localPosition = new Vector3(x, -0.15f, z);
-                var w = Part(pivot, "Wheel", Vector3.zero, new Vector3(0.28f, 0.7f, 0.7f), Palette.Tyre);
-                wheels[i] = w;
-                if (i < 2) frontPivots[i] = pivot;
+                pivot.localPosition = centers[i];
+                steerPivots[i] = pivot;
+                spinNodes[i] = Part(pivot, "Wheel", Vector3.zero, new Vector3(0.28f, 0.7f, 0.7f), Palette.Tyre);
             }
+
+            SetupWheels(centers, DefaultWheelRadius);
+            BuildChassis(new Vector3(-0.95f, -0.5f, -2.05f), new Vector3(0.95f, 0.75f, 2.05f), LowestCentre(centers) - DefaultWheelRadius);
         }
 
         static Transform Part(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
@@ -151,75 +177,131 @@ namespace BlackRussia
             return go.transform;
         }
 
+        static float LowestCentre(Vector3[] centers)
+        {
+            float y = centers[0].y;
+            for (int i = 1; i < centers.Length; i++) y = Mathf.Min(y, centers[i].y);
+            return y;
+        }
+
+        /// <summary>Four WheelColliders at the given centres (car space). Also sets the centre of mass.</summary>
+        void SetupWheels(Vector3[] centers, float radius)
+        {
+            float sumY = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                var go = new GameObject("WheelCollider" + i);
+                go.transform.SetParent(transform, false);
+                go.transform.localPosition = centers[i];
+                var w = go.AddComponent<WheelCollider>();
+                w.radius = radius;
+                w.mass = WheelMass;
+                w.suspensionDistance = SuspensionTravel;
+                w.suspensionSpring = new JointSpring { spring = Spring, damper = Damper, targetPosition = 0.5f };
+                w.forceAppPointDistance = 0f;
+                w.forwardFriction = Grip(0.4f, 1.0f, 0.8f, 0.85f);
+                w.sidewaysFriction = Grip(0.2f, 1.0f, 0.5f, 0.9f);
+                wheels[i] = w;
+                sumY += centers[i].y;
+            }
+            // Centre of mass a little above the axles, as on a real sedan.
+            rb.centerOfMass = new Vector3(0f, sumY / 4f + 0.15f, 0f);
+        }
+
+        static WheelFrictionCurve Grip(float extremumSlip, float extremumValue, float asymptoteSlip, float asymptoteValue) =>
+            new WheelFrictionCurve
+            {
+                extremumSlip = extremumSlip,
+                extremumValue = extremumValue,
+                asymptoteSlip = asymptoteSlip,
+                asymptoteValue = asymptoteValue,
+                stiffness = 1f,
+            };
+
+        /// <summary>
+        /// Body collider. Its underside sits 0.3 m above the wheel bottoms, so it clears the 0.3 m kerbs
+        /// of the sidewalks; with a lower underside the police cars wedged themselves on the kerbs.
+        /// </summary>
+        void BuildChassis(Vector3 lo, Vector3 hi, float wheelBottom)
+        {
+            float y0 = wheelBottom + 0.3f;
+            var col = gameObject.AddComponent<BoxCollider>();
+            col.center = new Vector3((lo.x + hi.x) * 0.5f, (y0 + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f);
+            col.size = new Vector3((hi.x - lo.x) * 0.9f, Mathf.Max(0.3f, hi.y - y0), (hi.z - lo.z) * 0.96f);
+            col.material = new PhysicsMaterial("Car") { dynamicFriction = 0.05f, staticFriction = 0.05f, frictionCombine = PhysicsMaterialCombine.Minimum };
+        }
+
         void FixedUpdate()
         {
-            // Suspension: four springs along the car's own "up".
-            int grounded = 0;
-            foreach (var c in Corners)
-            {
-                var origin = transform.TransformPoint(c);
-                float dist = GroundDistance(origin);
-                if (dist < 0f) continue;
-                grounded++;
-                float compression = SpringRest - dist;
-                float vel = Vector3.Dot(rb.GetPointVelocity(origin), transform.up);
-                float force = Mathf.Max(0f, compression * Spring - vel * Damper);
-                rb.AddForceAtPosition(transform.up * force, origin);
-            }
-
             ForwardSpeed = Vector3.Dot(rb.linearVelocity, transform.forward);
-            if (grounded < 2) return;
+            float fwd = ForwardSpeed;
+            float speed = Mathf.Abs(fwd);
 
             float throttle = 0f, steer = 0f;
-            if (HasDriver)
-            {
-                var input = InputHub.Move;
-                throttle = input.y;
-                steer = input.x;
-            }
-            else if (UseAi)
-            {
-                throttle = AiInput.y;
-                steer = AiInput.x;
-            }
+            if (HasDriver) { var input = InputHub.Move; throttle = input.y; steer = input.x; }
+            else if (UseAi) { throttle = AiInput.y; steer = AiInput.x; }
+            if (Mathf.Abs(throttle) > 0.05f) rb.WakeUp();
 
-            // Engine / brake
+            // Steering: full lock when crawling, less at speed so the car does not spin out on a straight.
+            float maxAngle = Mathf.Lerp(LockAtRest, LockAtSpeed, Mathf.Clamp01(speed / SpeedForLock));
+            if (UseAi && !HasDriver) maxAngle *= AiLockAssist;
+            float angle = Mathf.Clamp(steer, -1f, 1f) * maxAngle;
+            wheels[0].steerAngle = angle;
+            wheels[1].steerAngle = angle;
+
+            // Drive and brakes. Drive falls off as the car nears SpeedLimit.
+            float drive = 0f, brake = 0f;
             if (throttle > 0.05f)
             {
-                float push = ForwardSpeed < -0.5f ? BrakeForce : EngineForce * Mathf.Clamp01(1f - ForwardSpeed / SpeedLimit);
-                rb.AddForce(transform.forward * push * throttle);
+                if (fwd < -0.5f) brake = ServiceBrake * throttle; // reversing: brake first
+                else drive = EngineTorque * throttle * Mathf.Clamp01(1f - fwd * fwd / (SpeedLimit * SpeedLimit));
             }
             else if (throttle < -0.05f)
             {
-                if (ForwardSpeed > 0.5f) rb.AddForce(-transform.forward * BrakeForce * -throttle);
-                else if (ForwardSpeed > -ReverseMax) rb.AddForce(transform.forward * EngineForce * 0.6f * throttle);
+                if (fwd > 0.5f) brake = ServiceBrake * -throttle;
+                else if (fwd > -ReverseMax) drive = -ReverseTorque * -throttle;
             }
             else
             {
-                // Coast to a stop
-                rb.AddForce(-transform.forward * ForwardSpeed * 350f);
+                brake = speed < 0.5f ? ParkBrake : EngineBrake;
             }
 
-            // Steering: yaw rate grows with speed and flips when reversing.
-            float grip = Mathf.Clamp01(Mathf.Abs(ForwardSpeed) / 5f);
-            float yawTarget = steer * SteerRate * grip * Mathf.Sign(ForwardSpeed == 0f ? 1f : ForwardSpeed);
-            var av = rb.angularVelocity;
-            av.y = Mathf.Lerp(av.y, yawTarget, 8f * Time.fixedDeltaTime);
-            rb.angularVelocity = av;
+            wheels[0].motorTorque = 0f;
+            wheels[1].motorTorque = 0f;
+            wheels[2].motorTorque = drive * 0.5f;
+            wheels[3].motorTorque = drive * 0.5f;
+            for (int i = 0; i < 4; i++) wheels[i].brakeTorque = brake;
 
-            // Side grip so the car follows its nose instead of sliding like on ice.
-            float lateral = Vector3.Dot(rb.linearVelocity, transform.right);
-            rb.AddForce(-transform.right * lateral * rb.mass * Grip);
+            AntiRoll(wheels[0], wheels[1]);
+            AntiRoll(wheels[2], wheels[3]);
         }
+
+        /// <summary>Anti-roll bar: when one side of an axle is pressed down harder, push it back up and the other side down.</summary>
+        void AntiRoll(WheelCollider a, WheelCollider b)
+        {
+            bool ga = a.GetGroundHit(out var ha);
+            bool gb = b.GetGroundHit(out var hb);
+            if (!ga || !gb) return;
+            float force = (Travel(a, ha) - Travel(b, hb)) * AntiRollStiffness;
+            rb.AddForceAtPosition(transform.up * -force, a.transform.position);
+            rb.AddForceAtPosition(transform.up * force, b.transform.position);
+        }
+
+        /// <summary>How far the spring is compressed: 0 is fully extended, larger is more compressed.</summary>
+        static float Travel(WheelCollider w, WheelHit hit) =>
+            (-w.transform.InverseTransformPoint(hit.point).y - w.radius) / w.suspensionDistance;
 
         void Update()
         {
-            // Wheels roll with the car; the front pair turns with the steering.
-            spin += ForwardSpeed * Time.deltaTime / wheelRadius * Mathf.Rad2Deg;
-            float steer = HasDriver ? InputHub.Move.x : UseAi ? AiInput.x : 0f;
-            steerVisual = Mathf.Lerp(steerVisual, steer * 28f, 10f * Time.deltaTime);
-            for (int i = 0; i < 4; i++) wheels[i].localRotation = Quaternion.Euler(spin, 0, 0);
-            for (int i = 0; i < 2; i++) frontPivots[i].localRotation = Quaternion.Euler(0, steerVisual, 0);
+            // Wheels follow the physics: suspension travel moves them, steering turns the front pair, and rolling spins the mesh.
+            for (int i = 0; i < 4; i++)
+            {
+                wheels[i].GetWorldPose(out var p, out _);
+                steerPivots[i].position = p;
+                steerPivots[i].localRotation = Quaternion.Euler(0f, wheels[i].steerAngle, 0f);
+                spin[i] += wheels[i].rpm * 6f * Time.deltaTime;
+                spinNodes[i].localRotation = Quaternion.Euler(spin[i], 0f, 0f);
+            }
         }
     }
 }
