@@ -57,6 +57,7 @@ namespace BlackRussia
             ui.ObjectiveText = Label(root, "Objective", new Vector2(0.5f, 1), new Vector2(0, -24), 36, TextAnchor.UpperCenter, Palette.Hex("#FFFFFF"));
             ui.ToastText = Label(root, "Toast", new Vector2(0.5f, 0.62f), Vector2.zero, 64, TextAnchor.MiddleCenter, Palette.Jacket);
             ui.ToastText.text = "";
+            ui.MakeProgress(root);
             ui.MakeActionButton(root);
             ui.MakeFireButton(root);
             ui.MakeWanted(root);
@@ -69,6 +70,50 @@ namespace BlackRussia
 
         public bool DialogOpen => (dialog != null && dialog.activeSelf) || (menu != null && menu.activeSelf) || (form != null && form.activeSelf);
         public bool MenuOpen => menu != null && menu.activeSelf;
+        /// <summary>The heading of the open menu; lets a system tell its own menu from another one before it rewrites the text.</summary>
+        public string MenuTitle => menuWho != null ? menuWho.text : "";
+
+        // ---- Progress bar under the objective (territory capture) ----
+
+        GameObject progressRoot;
+        RectTransform progressFill;
+
+        void MakeProgress(RectTransform root)
+        {
+            progressRoot = new GameObject("Progress", typeof(RectTransform), typeof(Image));
+            var rt = (RectTransform)progressRoot.transform;
+            rt.SetParent(root, false);
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -84f);
+            rt.sizeDelta = new Vector2(760f, 34f);
+            var back = progressRoot.GetComponent<Image>();
+            back.color = new Color(Palette.Shadow.r, Palette.Shadow.g, Palette.Shadow.b, 0.8f);
+            back.raycastTarget = false;
+            var fill = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+            progressFill = (RectTransform)fill.transform;
+            progressFill.SetParent(rt, false);
+            progressFill.anchorMin = Vector2.zero;
+            progressFill.anchorMax = new Vector2(0f, 1f);
+            progressFill.offsetMin = new Vector2(4f, 4f);
+            progressFill.offsetMax = new Vector2(-4f, -4f);
+            var img = fill.GetComponent<Image>();
+            img.color = Palette.Accent;
+            img.raycastTarget = false;
+            progressRoot.SetActive(false);
+        }
+
+        /// <summary>Shows the bar filled to <paramref name="v"/> (0..1) in this colour; a negative value hides it.</summary>
+        public void SetProgress(float v, Color color)
+        {
+            if (progressRoot == null) return;
+            if (v < 0f) { if (progressRoot.activeSelf) progressRoot.SetActive(false); return; }
+            if (!progressRoot.activeSelf) progressRoot.SetActive(true);
+            // Width by anchor, not Image.fillAmount: a plain colour Image has no sprite and ignores the fill.
+            progressFill.anchorMax = new Vector2(Mathf.Clamp01(v), 1f);
+            progressFill.GetComponent<Image>().color = color;
+        }
+
+        public void HideProgress() => SetProgress(-1f, Color.white);
 
         const int MenuMax = 5;
 
@@ -103,11 +148,19 @@ namespace BlackRussia
             menu.SetActive(false);
         }
 
-        /// <summary>Opens a list of choices (job centre, ATM, shop, gang). The last option is normally "Закрыть".</summary>
-        public void ShowMenu(string who, string text, string[] options, System.Action<int> onPick)
+        /// <summary>True for a menu opened from a corner button: it must not close when the hero stands away from any service point.</summary>
+        public bool MenuPinned { get; private set; }
+
+        /// <summary>
+        /// Opens a list of choices (job centre, ATM, shop, gang). The last option is normally "Закрыть".
+        /// A menu belongs to a service point and closes when the hero walks away from it, unless it is <paramref name="pinned"/>
+        /// (the profile menu is opened from a button and has no point to stand at).
+        /// </summary>
+        public void ShowMenu(string who, string text, string[] options, System.Action<int> onPick, bool pinned = false)
         {
+            MenuPinned = pinned;
             menuWho.text = who;
-            menuBody.text = text;
+            SetMenuText(text);
             menuCb = onPick;
             int n = Mathf.Min(options.Length, MenuMax);
             float w = (1500f - 80f - (n - 1) * 20f) / n;
@@ -125,7 +178,17 @@ namespace BlackRussia
             menu.transform.SetAsLastSibling();
         }
 
-        public void SetMenuText(string text) => menuBody.text = text;
+        public void SetMenuText(string text)
+        {
+            // A long text (the cloud status with its reason) gets a smaller font and a taller box, so it is never cut off.
+            bool longText = text.Length > 120 || text.Split('\n').Length > 3;
+            menuBody.text = text;
+            menuBody.fontSize = longText ? 28 : 36;
+            menuBody.verticalOverflow = VerticalWrapMode.Overflow;
+            ((RectTransform)menuBody.transform).sizeDelta = new Vector2(1420f, longText ? 305f : 170f);
+            // The box grows upwards (it is pinned to the bottom edge), so the option buttons stay where they are.
+            ((RectTransform)menu.transform).sizeDelta = new Vector2(1500f, longText ? 560f : 460f);
+        }
         public void CloseMenu() { if (menu != null) menu.SetActive(false); }
 
         void PickMenu(int i)
@@ -243,18 +306,19 @@ namespace BlackRussia
                 fr.offsetMax = new Vector2(-3f, -3f);
                 needFill[i] = fill.GetComponent<Image>();
                 needFill[i].color = cols[i];
-                needFill[i].type = Image.Type.Filled;
-                needFill[i].fillMethod = Image.FillMethod.Horizontal;
                 needFill[i].raycastTarget = false;
             }
         }
+
+        /// <summary>Bar length by anchor: a plain colour Image has no sprite, and Image.fillAmount is ignored without one.</summary>
+        static void SetBar(Image bar, float v) => bar.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(v), 1f);
 
         /// <summary>Hunger and thirst, each 0..1 (1 = full).</summary>
         public void SetNeeds(float food, float water)
         {
             if (needFill == null) return;
-            needFill[0].fillAmount = food;
-            needFill[1].fillAmount = water;
+            SetBar(needFill[0], food);
+            SetBar(needFill[1], water);
             needFill[0].color = food < 0.2f ? Palette.Accent : Palette.Brick;
             needFill[1].color = water < 0.2f ? Palette.Accent : Palette.CarBlue;
         }
@@ -274,7 +338,7 @@ namespace BlackRussia
         public void SetHealth(float v)
         {
             if (needFill == null || needFill.Length < 3) return;
-            needFill[2].fillAmount = v;
+            SetBar(needFill[2], v);
             needFill[2].color = v < 0.25f ? Palette.Accent : Palette.CarGreen;
         }
 

@@ -84,7 +84,7 @@ namespace BlackRussia
             }
 
             // Walking away from the counter closes its menu.
-            if (Ui != null && Ui.MenuOpen && (nearPlace == null || Vehicle != null)) Ui.CloseMenu();
+            if (Ui != null && Ui.MenuOpen && !Ui.MenuPinned && (nearPlace == null || Vehicle != null)) Ui.CloseMenu();
 
             bool dialog = Ui != null && Ui.DialogOpen;
             bool pressed = InputHub.TakeAction() && !dialog;

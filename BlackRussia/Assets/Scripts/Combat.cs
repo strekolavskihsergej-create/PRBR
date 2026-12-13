@@ -7,6 +7,7 @@ namespace BlackRussia
     /// (auto-aim, for phones). A wall or a car between the muzzle and the target blocks the shot.
     /// Civilians: the first hit scares them (a shooting in the street), the second kills them (murder, and their pockets).
     /// Police cars: three hits wreck them. While the hero is wanted, police cars within 30 m shoot back.
+    /// Gang defenders (while the hero holds a flag): two hits knock one down for a few seconds.
     /// Health reaching zero means the usual arrest and fine.
     /// </summary>
     public class Combat : MonoBehaviour
@@ -124,13 +125,15 @@ namespace BlackRussia
 
             Vector3 muzzle = Muzzle();
             Vector3 fwd = cam.transform.forward;
-            if (FindTarget(muzzle, fwd, out var ped, out var car, out var point))
+            if (FindTarget(muzzle, fwd, out var ped, out var car, out var gm, out var point))
             {
-                var target = ped != null ? ped.transform : car.transform;
+                var target = ped != null ? ped.transform : car != null ? car.transform : gm.Root;
                 if (IsClear(muzzle, point, target))
                 {
                     ShowTracer(muzzle, point);
-                    if (ped != null) HitPedestrian(ped); else HitPolice(car);
+                    if (ped != null) HitPedestrian(ped);
+                    else if (car != null) HitPolice(car);
+                    else { GangSystem.Instance.Hit(gm); ui.Toast("Попадание", 1f); }
                     return;
                 }
             }
@@ -138,9 +141,9 @@ namespace BlackRussia
         }
 
         /// <summary>The nearest target inside the aim cone in front of the camera.</summary>
-        bool FindTarget(Vector3 from, Vector3 fwd, out Pedestrian ped, out PoliceCar car, out Vector3 point)
+        bool FindTarget(Vector3 from, Vector3 fwd, out Pedestrian ped, out PoliceCar car, out GangSystem.Member gm, out Vector3 point)
         {
-            ped = null; car = null; point = Vector3.zero;
+            ped = null; car = null; gm = null; point = Vector3.zero;
             float best = AimCone;
             foreach (var p in Pedestrian.All)
             {
@@ -149,7 +152,7 @@ namespace BlackRussia
                 var d = c - from;
                 if (d.magnitude > Range) continue;
                 float ang = Vector3.Angle(fwd, d);
-                if (ang < best) { best = ang; ped = p; car = null; point = c; }
+                if (ang < best) { best = ang; ped = p; car = null; gm = null; point = c; }
             }
             foreach (var pc in PoliceCar.All)
             {
@@ -157,9 +160,19 @@ namespace BlackRussia
                 var d = c - from;
                 if (d.magnitude > Range) continue;
                 float ang = Vector3.Angle(fwd, d);
-                if (ang < best) { best = ang; car = pc; ped = null; point = c; }
+                if (ang < best) { best = ang; car = pc; ped = null; gm = null; point = c; }
             }
-            return ped != null || car != null;
+            // The defenders of a district being captured fight back, so the pistol can answer them.
+            if (GangSystem.Instance != null)
+                foreach (var m in GangSystem.Instance.Defenders())
+                {
+                    var c = m.Root.position + Vector3.up * 1.1f;
+                    var d = c - from;
+                    if (d.magnitude > Range) continue;
+                    float ang = Vector3.Angle(fwd, d);
+                    if (ang < best) { best = ang; gm = m; ped = null; car = null; point = c; }
+                }
+            return ped != null || car != null || gm != null;
         }
 
         /// <summary>No wall or car stands between the two points (the target's own collider does not count).</summary>

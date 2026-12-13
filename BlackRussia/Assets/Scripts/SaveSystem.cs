@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Unity.Services.Authentication;
 using Unity.Services.CloudSave;
 using Unity.Services.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace BlackRussia
 {
@@ -20,8 +22,8 @@ namespace BlackRussia
     {
         public static SaveSystem Instance;
 
-        const string ProfileKey = "profile", AtKey = "br.localAt";
-        const float CheckEvery = 20f, RetryEvery = 60f;
+        const string ProfileKey = "profile", AtKey = "br.localAt", MenuName = "Профиль";
+        const float CheckEvery = 20f, RetryEvery = 20f, ConnectTimeout = 25f;
 
         [Serializable]
         class Profile
@@ -36,9 +38,12 @@ namespace BlackRussia
 
         State state = State.Connecting;
         string username, lastError = "", lastJson = "";
+        // What the connection is doing right now, the reason it last failed, and what the network probe found.
+        string step = "", probe = "", note = "";
         long lastSyncTicks;
         bool busy;
-        float nextCheck, nextRetry;
+        float nextCheck, nextRetry, noteUntil, nextMenuRefresh;
+        Task pending;
         TouchUi ui;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -48,7 +53,7 @@ namespace BlackRussia
         {
             Instance = this;
             ui = u;
-            ui.AddCornerButton("Профиль", 1, OpenMenu);
+            ui.AddCornerButton(MenuName, 1, OpenMenu);
             nextCheck = Time.time + CheckEvery;
             _ = ConnectAsync();
         }
@@ -107,22 +112,82 @@ namespace BlackRussia
 
         // ---- Connection ----
 
+        void Step(string s)
+        {
+            step = s;
+            Debug.Log("[Save] " + s);
+        }
+
         async Task ConnectAsync()
         {
             if (busy) return;
+            // An earlier attempt that never answered may still be running: starting a second one on top of it breaks the sign-in.
+            if (pending != null && !pending.IsCompleted) return;
             busy = true;
             state = State.Connecting;
+            probe = "";
             try
             {
-                if (UnityServices.State == ServicesInitializationState.Uninitialized) await UnityServices.InitializeAsync();
-                if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
-                await RefreshAccountAsync();
-                await SyncAsync(false);
+                pending = ConnectSteps();
+                var finished = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(ConnectTimeout)));
+                if (finished != pending) throw new TimeoutException($"нет ответа за {ConnectTimeout:0} с");
+                await pending; // hands back the original exception, if the attempt failed
                 state = State.Online;
                 lastError = "";
             }
-            catch (Exception e) { Fail(e); }
+            catch (Exception e)
+            {
+                Fail(e);
+                _ = ProbeAsync();
+            }
             finally { busy = false; }
+        }
+
+        async Task ConnectSteps()
+        {
+            Step("запуск сервисов Unity");
+            while (UnityServices.State == ServicesInitializationState.Initializing) await Task.Delay(300);
+            if (UnityServices.State == ServicesInitializationState.Uninitialized) await UnityServices.InitializeAsync();
+            Step("гостевой вход");
+            if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
+            Step("данные аккаунта");
+            await RefreshAccountAsync();
+            await SyncAsync(false);
+        }
+
+        /// <summary>
+        /// After a failure: is it the phone's internet, or are the Unity servers unreachable from this network?
+        /// Each host answers with any HTTP code (even 404) when the way is open, and with nothing when it is blocked.
+        /// </summary>
+        async Task ProbeAsync()
+        {
+            var sb = new StringBuilder("Связь: интернет ");
+            sb.Append(Application.internetReachability == NetworkReachability.NotReachable ? "НЕТ" : "есть");
+            sb.Append("; вход Unity — ").Append(await PingAsync("player-auth.services.api.unity.com"));
+            sb.Append("; сохранения Unity — ").Append(await PingAsync("cloud-save.services.api.unity.com"));
+            sb.Append("; контроль (Google) — ").Append(await PingAsync("connectivitycheck.gstatic.com"));
+            probe = sb.ToString();
+            Debug.Log("[Save] " + probe);
+        }
+
+        static async Task<string> PingAsync(string host)
+        {
+            try
+            {
+                using (var req = UnityWebRequest.Head("https://" + host + "/"))
+                {
+                    req.timeout = 8;
+                    var op = req.SendWebRequest();
+                    while (!op.isDone) await Task.Yield();
+                    if (req.result == UnityWebRequest.Result.ConnectionError)
+                    {
+                        string err = req.error ?? "";
+                        return "нет ответа (" + (err.Length > 40 ? err.Substring(0, 40) : err) + ")";
+                    }
+                    return "отвечает";
+                }
+            }
+            catch (Exception e) { return "ошибка (" + e.Message + ")"; }
         }
 
         async Task RefreshAccountAsync()
@@ -134,8 +199,10 @@ namespace BlackRussia
         void Fail(Exception e)
         {
             state = State.Offline;
-            lastError = e is RequestFailedException rf ? rf.Message : e.Message;
+            string why = e is RequestFailedException rf ? rf.Message : e.Message;
+            lastError = string.IsNullOrEmpty(step) ? why : step + ": " + why;
             nextRetry = Time.time + RetryEvery;
+            Debug.LogWarning("[Save] " + lastError);
         }
 
         /// <summary>
@@ -144,6 +211,7 @@ namespace BlackRussia
         /// </summary>
         async Task SyncAsync(bool forcePull)
         {
+            Step("загрузка прогресса");
             var r = await CloudSaveService.Instance.Data.Player.LoadAsync(new HashSet<string> { ProfileKey });
             if (r.TryGetValue(ProfileKey, out var item))
             {
@@ -163,6 +231,7 @@ namespace BlackRussia
 
         async Task PushAsync(bool always)
         {
+            Step("отправка прогресса");
             string json = ProgressJson();
             if (!always && json == lastJson) return;
             if (json != lastJson) LocalAt = DateTime.UtcNow.Ticks;
@@ -177,6 +246,8 @@ namespace BlackRussia
 
         void Update()
         {
+            // An open profile menu follows the connection live: "подключение…" turns into "облако подключено" by itself.
+            if (Time.time >= nextMenuRefresh) { nextMenuRefresh = Time.time + 0.4f; RefreshMenu(); }
             if (busy || Time.time < nextCheck) return;
             nextCheck = Time.time + CheckEvery;
             if (state == State.Online) _ = GuardedPush();
@@ -202,9 +273,28 @@ namespace BlackRussia
         string StatusText()
         {
             string who = username != null ? $"Аккаунт: {username}" : "Гостевой профиль (после переустановки игры прогресс пропадёт)";
-            string cloud = state == State.Online ? "облако подключено" : state == State.Connecting ? "подключение…" : "облако недоступно, прогресс хранится на телефоне";
+            string cloud = state == State.Online ? "облако подключено" : state == State.Connecting ? $"подключение… ({step})" : "облако недоступно, прогресс хранится на телефоне";
             string last = lastSyncTicks > 0 ? "   Сохранено: " + new DateTime(lastSyncTicks, DateTimeKind.Utc).ToLocalTime().ToString("dd.MM HH:mm") : "";
-            return $"{who}\nСтатус: {cloud}.{last}";
+            var sb = new StringBuilder();
+            if (note.Length > 0 && Time.time < noteUntil) sb.Append(note).Append('\n');
+            sb.Append(who).Append("\nСтатус: ").Append(cloud).Append('.').Append(last);
+            // The reason is shown on screen: nobody can read the phone's log, and "недоступно" alone says nothing.
+            if (state == State.Offline && lastError.Length > 0) sb.Append("\nПричина: ").Append(lastError);
+            if (state == State.Offline && probe.Length > 0) sb.Append('\n').Append(probe);
+            return sb.ToString();
+        }
+
+        /// <summary>A short message at the top of the profile menu (saved, no connection, ...) that fades after a few seconds.</summary>
+        void Note(string text)
+        {
+            note = text;
+            noteUntil = Time.time + 5f;
+            RefreshMenu();
+        }
+
+        void RefreshMenu()
+        {
+            if (ui != null && ui.MenuOpen && ui.MenuTitle == MenuName) ui.SetMenuText(StatusText());
         }
 
         void OpenMenu()
@@ -213,29 +303,38 @@ namespace BlackRussia
             var opts = new List<string>();
             if (username == null) { opts.Add("Создать аккаунт"); opts.Add("Войти"); }
             opts.Add("Сохранить сейчас");
+            opts.Add("Повторить связь");
             opts.Add("Закрыть");
             var labels = opts.ToArray();
-            ui.ShowMenu("Профиль", StatusText(), labels, i =>
+            note = "";
+            ui.ShowMenu(MenuName, StatusText(), labels, i =>
             {
                 string o = labels[i];
                 if (o == "Закрыть") { ui.CloseMenu(); return; }
                 if (o == "Сохранить сейчас")
                 {
-                    if (state != State.Online || busy) { ui.SetMenuText("Сейчас нет связи с облаком.\n" + StatusText()); return; }
+                    if (state != State.Online || busy) { Note("Сейчас нет связи с облаком."); return; }
                     _ = SaveNowAsync();
+                    return;
+                }
+                if (o == "Повторить связь")
+                {
+                    if (busy) { Note("Подождите, идёт подключение."); return; }
+                    _ = ConnectAsync();
+                    Note("Проверяю связь…");
                     return;
                 }
                 ui.CloseMenu();
                 if (o == "Создать аккаунт") OpenForm(true);
                 else OpenForm(false);
-            });
+            }, true); // pinned: opened from a corner button, so walking away from a service point must not close it
         }
 
         async Task SaveNowAsync()
         {
             busy = true;
-            try { await PushAsync(true); ui.SetMenuText("Сохранено.\n" + StatusText()); }
-            catch (Exception e) { Fail(e); ui.SetMenuText("Не удалось сохранить.\n" + StatusText()); }
+            try { await PushAsync(true); Note("Сохранено."); }
+            catch (Exception e) { Fail(e); Note("Не удалось сохранить."); }
             finally { busy = false; }
         }
 
@@ -269,7 +368,11 @@ namespace BlackRussia
                 if (problem != null) { ui.FormMessage(problem); return; }
             }
             if (busy) { ui.FormMessage("Подождите, идёт синхронизация."); return; }
-            if (state != State.Online) { ui.FormMessage("Нет связи с облаком. Попробуйте позже."); return; }
+            if (state != State.Online)
+            {
+                ui.FormMessage("Нет связи с облаком. Закройте форму: причина и кнопка «Повторить связь» в «Профиле».");
+                return;
+            }
 
             busy = true;
             ui.FormMessage("Подождите…");

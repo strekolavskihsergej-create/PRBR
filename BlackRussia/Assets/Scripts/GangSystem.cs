@@ -21,6 +21,9 @@ namespace BlackRussia
         public const int Gangs = 3, Districts = 9;
         const string GangKey = "br.gang", TurfKey = "br.turf";
         const float IncomeEvery = 60f, IncomePerDistrict = 60f, AiEvery = 150f;
+        // Defenders wait this long after the capture starts (time to shoot them where they stand), then run at the hero.
+        // They are slower than a running hero; two pistol hits keep one down for DownSeconds.
+        const float GraceSeconds = 5f, DefenderSpeed = 2.8f, DownSeconds = 10f;
 
         public class District
         {
@@ -36,6 +39,32 @@ namespace BlackRussia
             public Transform Root;
             public Humanoid Human;
             public Vector3 Post;
+            public int Hp = 2;        // two pistol hits knock a defender down
+            public float DownUntil;   // lies on the ground until this time
+            public float Pose;        // 0 standing .. 1 lying
+        }
+
+        /// <summary>The defenders of the district being captured who are still on their feet: targets for the pistol.</summary>
+        public IEnumerable<Member> Defenders()
+        {
+            if (capturing == null) yield break;
+            foreach (var m in capturing.Members)
+                if (m.Root != null && Time.time >= m.DownUntil) yield return m;
+        }
+
+        /// <summary>A pistol hit on a defender: the second hit knocks them down for a while, and the capture goes on.</summary>
+        public void Hit(Member m)
+        {
+            if (--m.Hp > 0) return;
+            m.Hp = 2;
+            m.DownUntil = Time.time + DownSeconds;
+            ui.Toast("Защитник сбит. Держитесь у флага!", 1.8f);
+        }
+
+        static void SetPose(Member m, float t)
+        {
+            m.Human.Root.localRotation = Quaternion.Euler(-85f * t, 0f, 0f);
+            m.Human.Root.localPosition = new Vector3(0f, 0.18f * t, 0f);
         }
 
         public readonly District[] Turf = new District[Districts];
@@ -79,7 +108,7 @@ namespace BlackRussia
                 d.Flag = new Vector3(84f * d.Col + 8f, 0.3f, 84f * d.Row - 8f);
                 var dd = d;
                 d.FlagPlace = Place.Create(DistrictName[i], "Захватить", "Ф", d.Flag, 0f, ColorOf(d.Owner), () => UseFlag(dd), PlaceStyle.Flag);
-                d.FlagPlace.Reach = 3.6f;
+                d.FlagPlace.Reach = 4.5f; // a thumb on a phone does not stop on a metre: be forgiving
                 Turf[i] = d;
                 RebuildMembers(d);
             }
@@ -148,7 +177,7 @@ namespace BlackRussia
                         if (i == 0)
                         {
                             MyGang = gang; Save();
-                            ui.Toast("Вы в банде «" + GangName[gang] + "»!", 3f);
+                            ui.Toast("Вы в банде «" + GangName[gang] + "»! Флаги районов (Ф на карте): подойдите и нажмите «Захватить».", 5f);
                         }
                         ui.CloseMenu();
                     });
@@ -167,7 +196,8 @@ namespace BlackRussia
             capturing = d;
             progress = 0f;
             duration = d.Owner < 0 ? 15f : 25f;
-            ui.Toast(d.Owner < 0 ? "Захват района!" : $"Захват у «{GangName[d.Owner]}»! Защитники идут!", 3f);
+            foreach (var m in d.Members) { m.Hp = 2; m.DownUntil = 0f; m.Pose = 0f; }
+            ui.Toast(d.Owner < 0 ? "Захват района! Держитесь у флага." : $"Захват у «{GangName[d.Owner]}»! Стреляйте в защитников («Огонь»).", 4f);
         }
 
         void StopCapture(string toast)
@@ -175,10 +205,13 @@ namespace BlackRussia
             var d = capturing;
             capturing = null;
             ui.SetObjective("");
+            ui.HideProgress();
             if (d != null)
                 foreach (var m in d.Members)
                 {
                     m.Root.SetPositionAndRotation(m.Post, Quaternion.Euler(0f, 180f, 0f));
+                    m.Hp = 2; m.DownUntil = 0f; m.Pose = 0f;
+                    SetPose(m, 0f);
                     m.Human.Animate(0f, 1f);
                 }
             if (toast != null) ui.Toast(toast, 3f);
@@ -293,12 +326,18 @@ namespace BlackRussia
 
             progress += Time.deltaTime;
             ui.SetObjective($"Захват «{DistrictName[d.Index]}»  ·  {Mathf.RoundToInt(progress / duration * 100f)}%  ·  держитесь у флага!");
+            ui.SetProgress(progress / duration, ColorOf(MyGang));
 
-            // Defenders run at the hero after a short grace period; a hit ends the capture.
-            // They are slower than a walking hero, so the capture is won by circling the flag.
-            if (d.Owner >= 0 && progress > 3f)
+            // Defenders run at the hero after a short grace period; a touch ends the capture.
+            // They are slower than a running hero, so the capture is won by circling the flag,
+            // and two pistol hits knock a defender down for a few seconds.
+            if (d.Owner >= 0 && progress > GraceSeconds)
             foreach (var m in d.Members)
             {
+                float want = Time.time < m.DownUntil ? 1f : 0f;
+                m.Pose = Mathf.MoveTowards(m.Pose, want, 4f * Time.deltaTime);
+                SetPose(m, m.Pose);
+                if (m.Pose > 0.05f) continue; // lying or getting up
                 var to = new Vector3(pp.x - m.Root.position.x, 0f, pp.z - m.Root.position.z);
                 float dist = to.magnitude;
                 if (dist < 1.3f)
@@ -309,12 +348,12 @@ namespace BlackRussia
                     StopCapture($"Вас избили и обчистили! −₽{loot}");
                     return;
                 }
-                var step = to.normalized * Mathf.Min(3.2f * Time.deltaTime, dist);
+                var step = to.normalized * Mathf.Min(DefenderSpeed * Time.deltaTime, dist);
                 var np = m.Root.position + step;
                 np.y = pp.y;
                 m.Root.position = np;
                 if (dist > 0.05f) m.Root.rotation = Quaternion.LookRotation(to.normalized, Vector3.up);
-                m.Human.Animate(3.2f, 6f);
+                m.Human.Animate(DefenderSpeed, 6f);
             }
 
             if (progress >= duration) Finish(d);
