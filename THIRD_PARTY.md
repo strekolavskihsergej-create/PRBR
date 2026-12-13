@@ -4,7 +4,7 @@
 
 | Что | Автор | Лицензия | Где лежит | Для чего |
 |---|---|---|---|---|
-| Car Kit 3.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Cars/` | Машины игроков, трафика и полиции |
+| Car Kit 3.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Cars/` | Раньше модели машин. Код их больше не грузит: кузова процедурные (`CarBodyBuilder.cs`). Файлы пока лежат в Resources |
 | City Kit (Commercial) 2.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Commercial/` | Здания и небоскрёбы |
 | City Kit (Suburban) 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Suburban/` | Частные дома и деревья |
 | Mini Characters 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Characters/` | Герой, прохожие, заказчики, анимации ходьбы и бега |

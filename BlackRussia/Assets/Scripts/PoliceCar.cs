@@ -59,11 +59,8 @@ namespace BlackRussia
         void BuildExtras()
         {
             var vis = transform.Find("Visual");
-            // Готовая модель полицейской машины уже сине-белая; без неё рисуем полосу кубом.
-            bool hasModel = vis.Find("Model") != null;
-            if (!hasModel)
-                Block(vis, "Stripe", new Vector3(0f, 0.25f, 0f), new Vector3(1.9f, 0.22f, 3.6f), Palette.PoliceBlue);
-            float roofY = hasModel ? 1.18f : 1.27f;
+            // Синяя полоса уже в процедурном кузове (CarBodyBuilder); мигалки ставим на крышу этого кузова.
+            float roofY = CarBodyBuilder.Get("police").Box.max.y + 0.08f;
             lightA = Block(vis, "SirenBlue", new Vector3(-0.35f, roofY, -0.15f), new Vector3(0.5f, 0.16f, 0.4f), Palette.PoliceBlue).GetComponent<Renderer>();
             lightB = Block(vis, "SirenRed", new Vector3(0.35f, roofY, -0.15f), new Vector3(0.5f, 0.16f, 0.4f), Palette.Accent).GetComponent<Renderer>();
             blueOn = Palette.Mat(Palette.PoliceBlue, 2.2f);

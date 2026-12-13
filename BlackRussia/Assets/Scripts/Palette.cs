@@ -32,6 +32,14 @@ namespace BlackRussia
         public static readonly Color Glass = Hex("#2F3A4E");
         public static readonly Color Light = Hex("#FFF2C4");
         public static readonly Color PoliceBlue = Hex("#3B6FD4");
+        public static readonly Color SirenRed = Hex("#FF2D2D");
+        public static readonly Color SirenBlue = Hex("#2F7BFF");
+        // Car parts: tinted glass, black plastic trim, chrome, rims and number plates.
+        public static readonly Color TintedGlass = Hex("#1C2633");
+        public static readonly Color TrimPlastic = Hex("#1E2228");
+        public static readonly Color Chrome = Hex("#C9CED6");
+        public static readonly Color RimMetal = Hex("#9AA1AB");
+        public static readonly Color PlateWhite = Hex("#E9EBEE");
         // Pedestrian wardrobe: kept apart from the hero's amber jacket so the player stays easy to spot.
         public static readonly Color[] NpcCloth = { Hex("#C95A49"), Hex("#4F86C6"), Hex("#6FA37B"), Hex("#8E6BB0"), Hex("#D9C46B"), Hex("#4C5A78"), Hex("#D88A5C") };
         public static readonly Color[] NpcPants = { Hex("#2B2F3A"), Hex("#3F4E6B"), Hex("#5A4A3A"), Hex("#6B7280") };
@@ -56,13 +64,7 @@ namespace BlackRussia
             if (cache.TryGetValue(key, out var m) && m != null) return m;
             // Образцы лежат в Resources: так шейдер URP/Lit и его варианты попадают в сборку.
             // Материал, созданный только из кода, в APK становится розовым (варианты вырезаются).
-            var template = Resources.Load<Material>(emission > 0f ? "Palette/BaseLitEmissive" : "Palette/BaseLit");
-            if (template != null)
-                m = new Material(template);
-            else
-                m = new Material(GraphicsSettings.currentRenderPipeline != null
-                    ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader
-                    : Shader.Find("Universal Render Pipeline/Lit"));
+            m = NewLit(emission > 0f);
             m.name = "Palette_" + ColorUtility.ToHtmlStringRGB(color);
             m.SetColor("_BaseColor", color);
             m.SetFloat("_Smoothness", 0f);
@@ -74,6 +76,39 @@ namespace BlackRussia
             }
             cache[key] = m;
             return m;
+        }
+
+        static readonly Dictionary<string, Material> surfaces = new Dictionary<string, Material>();
+
+        /// <summary>
+        /// A PBR surface for car parts and other glossy things: metal and smoothness set, cached by key.
+        /// Emission above 0 makes it glow (lights, sirens).
+        /// </summary>
+        public static Material Surface(string key, Color color, float metallic, float smoothness, float emission = 0f)
+        {
+            if (surfaces.TryGetValue(key, out var m) && m != null) return m;
+            m = NewLit(emission > 0f);
+            m.name = "Surface_" + key;
+            m.SetColor("_BaseColor", color);
+            m.SetFloat("_Metallic", metallic);
+            m.SetFloat("_Smoothness", smoothness);
+            if (emission > 0f)
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", color * emission);
+            }
+            surfaces[key] = m;
+            return m;
+        }
+
+        /// <summary>URP Lit, cloned from the sample in Resources (see Mat for why it is not created from code alone).</summary>
+        static Material NewLit(bool emissive)
+        {
+            var template = Resources.Load<Material>(emissive ? "Palette/BaseLitEmissive" : "Palette/BaseLit");
+            if (template != null) return new Material(template);
+            return new Material(GraphicsSettings.currentRenderPipeline != null
+                ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader
+                : Shader.Find("Universal Render Pipeline/Lit"));
         }
     }
 }

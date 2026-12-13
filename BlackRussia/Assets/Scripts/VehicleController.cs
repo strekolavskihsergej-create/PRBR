@@ -6,6 +6,7 @@ namespace BlackRussia
     /// A car on Unity's WheelColliders: a spring and damper per wheel, tyre friction curves, rear-wheel drive with
     /// torque that fades with speed, front-wheel steering with less lock at speed, and anti-roll bars.
     /// About 1400 kg with a low centre of gravity: the body rolls and dives like a sedan, and the tyres slide past grip.
+    /// The body and wheels are procedural (CarBodyBuilder): the wheel centres and radius come from the same numbers as the mesh.
     /// Input: InputHub while a driver is inside, otherwise AiInput when UseAi.
     /// x = steer (-1..1, positive is right); y = throttle (positive is forward, negative brakes or reverses).
     /// </summary>
@@ -26,8 +27,6 @@ namespace BlackRussia
         const float SuspensionTravel = 0.22f, Spring = 42000f, Damper = 4200f;
         const float AntiRollStiffness = 12000f;
         const float WheelMass = 20f;
-        const float ModelScale = 1.4f;
-        const float DefaultWheelRadius = 0.35f;
 
         public bool HasDriver;
         public bool Enterable = true;
@@ -38,12 +37,10 @@ namespace BlackRussia
         public float SpeedLimit = 26f;
         public float ForwardSpeed { get; private set; }
 
-        /// <summary>Модели Kenney Car Kit (CC0) для гражданских машин.</summary>
-        public static readonly string[] CivilianModels = { "sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van", "taxi", "delivery" };
+        /// <summary>Стили процедурных кузовов (CarBodyBuilder) для гражданских машин.</summary>
+        public static readonly string[] CivilianModels = { "sedan", "hatchback", "suv", "van", "taxi" };
 
         public static readonly System.Collections.Generic.List<VehicleController> All = new System.Collections.Generic.List<VehicleController>();
-
-        static readonly string[] WheelNodes = { "wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right" };
 
         Rigidbody rb;
         // Order: front-left, front-right, rear-left, rear-right.
@@ -64,7 +61,8 @@ namespace BlackRussia
             body.interpolation = RigidbodyInterpolation.Interpolate;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             var v = root.AddComponent<VehicleController>();
-            if (model == null || !v.BuildModelVisual(model)) v.BuildPrimitiveVisual(paint);
+            if (model == "taxi") paint = Palette.CarYellow;
+            v.BuildBodyVisual(model ?? "sedan", paint);
             root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             return v;
         }
@@ -77,111 +75,35 @@ namespace BlackRussia
         void OnEnable() => All.Add(this);
         void OnDisable() => All.Remove(this);
 
-        /// <summary>Готовая модель Kenney вместо кубиков. false, если модели или колёс нет.</summary>
-        bool BuildModelVisual(string model)
+        /// <summary>Procedural body and four wheels (CarBodyBuilder). The wheels and the chassis use the same sizes as the mesh.</summary>
+        void BuildBodyVisual(string style, Color paint)
         {
-            var prefab = Resources.Load<GameObject>("Kenney/Cars/" + model);
-            if (prefab == null) return false;
-
+            var model = CarBodyBuilder.Get(style);
             var vis = new GameObject("Visual").transform;
             vis.SetParent(transform, false);
-            var m = Instantiate(prefab, vis);
-            m.name = "Model";
-            m.transform.localPosition = new Vector3(0f, -0.5f, 0f);
-            m.transform.localScale = Vector3.one * ModelScale;
-            foreach (var c in m.GetComponentsInChildren<Collider>()) Destroy(c);
 
-            var nodes = new Transform[4];
-            for (int i = 0; i < 4; i++)
-            {
-                nodes[i] = m.transform.Find(WheelNodes[i]);
-                if (nodes[i] == null) { Destroy(vis.gameObject); return false; }
-            }
-
-            // Wheel centres and radius come from the model, so the axles sit where the artist put them.
-            var centers = new Vector3[4];
-            float radius = 0f;
-            for (int i = 0; i < 4; i++)
-            {
-                centers[i] = transform.InverseTransformPoint(nodes[i].position);
-                var r = nodes[i].GetComponentInChildren<Renderer>();
-                if (r != null) radius = Mathf.Max(radius, Mathf.Max(r.bounds.extents.y, r.bounds.extents.z));
-            }
-            if (radius < 0.1f) radius = 0.3f * ModelScale;
-
-            // Bounds of the whole model (the car is still unrotated here) for the body collider.
-            var box = new Bounds();
-            bool first = true;
-            foreach (var r in m.GetComponentsInChildren<Renderer>())
-            {
-                if (first) { box = r.bounds; first = false; }
-                else box.Encapsulate(r.bounds);
-            }
+            var body = new GameObject("Body");
+            body.transform.SetParent(vis, false);
+            body.AddComponent<MeshFilter>().sharedMesh = model.Body;
+            body.AddComponent<MeshRenderer>().sharedMaterials = CarBodyBuilder.Materials(model.BodyParts, paint);
 
             for (int i = 0; i < 4; i++)
             {
-                // Pivot on the wheel centre: it follows the suspension and the steering; the mesh rolls inside it.
-                var pivot = new GameObject("WheelPivot" + i).transform;
-                pivot.SetParent(m.transform, false);
-                pivot.position = nodes[i].position;
-                nodes[i].SetParent(pivot, true);
-                nodes[i].localPosition = Vector3.zero;
-                nodes[i].localRotation = Quaternion.identity;
-                steerPivots[i] = pivot;
-                spinNodes[i] = nodes[i];
-            }
-
-            SetupWheels(centers, radius);
-            BuildChassis(transform.InverseTransformPoint(box.min), transform.InverseTransformPoint(box.max), LowestCentre(centers) - radius);
-            return true;
-        }
-
-        /// <summary>Кубики, если модели нет. Колёса и подвеска те же, что у модели.</summary>
-        void BuildPrimitiveVisual(Color paint)
-        {
-            var vis = new GameObject("Visual").transform;
-            vis.SetParent(transform, false);
-            Part(vis, "Body", new Vector3(0, 0.25f, 0), new Vector3(1.85f, 0.7f, 4.1f), paint);
-            Part(vis, "Cabin", new Vector3(0, 0.88f, -0.15f), new Vector3(1.6f, 0.62f, 2.1f), paint);
-            Part(vis, "Windows", new Vector3(0, 0.9f, -0.15f), new Vector3(1.64f, 0.42f, 1.9f), Palette.Glass);
-            Part(vis, "Hood", new Vector3(0, 0.62f, 1.35f), new Vector3(1.7f, 0.1f, 1.3f), paint);
-            Part(vis, "LightL", new Vector3(-0.62f, 0.38f, 2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Light);
-            Part(vis, "LightR", new Vector3(0.62f, 0.38f, 2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Light);
-            Part(vis, "TailL", new Vector3(-0.62f, 0.38f, -2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Accent);
-            Part(vis, "TailR", new Vector3(0.62f, 0.38f, -2.06f), new Vector3(0.38f, 0.2f, 0.06f), Palette.Accent);
-
-            var centers = new Vector3[4];
-            for (int i = 0; i < 4; i++)
-            {
-                centers[i] = new Vector3((i % 2 == 0 ? -1f : 1f) * 0.98f, -0.15f, i < 2 ? 1.35f : -1.35f);
+                // Pivot on the wheel centre: it follows the suspension and the steering; the wheel mesh rolls inside it.
                 var pivot = new GameObject("WheelPivot" + i).transform;
                 pivot.SetParent(vis, false);
-                pivot.localPosition = centers[i];
+                pivot.localPosition = model.WheelCentres[i];
+                var wheel = new GameObject("Wheel");
+                wheel.transform.SetParent(pivot, false);
+                wheel.AddComponent<MeshFilter>().sharedMesh = model.Wheel;
+                wheel.AddComponent<MeshRenderer>().sharedMaterials = CarBodyBuilder.Materials(model.WheelParts, paint);
                 steerPivots[i] = pivot;
-                spinNodes[i] = Part(pivot, "Wheel", Vector3.zero, new Vector3(0.28f, 0.7f, 0.7f), Palette.Tyre);
+                spinNodes[i] = wheel.transform;
             }
 
-            SetupWheels(centers, DefaultWheelRadius);
-            BuildChassis(new Vector3(-0.95f, -0.5f, -2.05f), new Vector3(0.95f, 0.75f, 2.05f), LowestCentre(centers) - DefaultWheelRadius);
-        }
-
-        static Transform Part(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = Palette.Mat(color, color == Palette.Light ? 0.6f : 0f);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            return go.transform;
-        }
-
-        static float LowestCentre(Vector3[] centers)
-        {
-            float y = centers[0].y;
-            for (int i = 1; i < centers.Length; i++) y = Mathf.Min(y, centers[i].y);
-            return y;
+            SetupWheels(model.WheelCentres, model.WheelRadius);
+            // The body bounds are in car space, where the wheel bottoms sit at -WheelRadius.
+            BuildChassis(model.Box.min, model.Box.max, -model.WheelRadius);
         }
 
         /// <summary>Four WheelColliders at the given centres (car space). Also sets the centre of mass.</summary>
