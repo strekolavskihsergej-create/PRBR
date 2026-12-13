@@ -27,6 +27,10 @@ namespace BlackRussia
         int fx, fz, tx, tz;
         float walkSpeed, speed, pause, runUntil, talkUntil, flipLock, downUntil, downPose;
 
+        /// <summary>Bullets left before this passer-by dies. Two hits: the first one scares, the second kills.</summary>
+        public int Hp = 2;
+        public bool IsDown => Time.time < downUntil;
+
         public static void Spawn(int seed, int count, Transform player)
         {
             watcher = player;
@@ -69,6 +73,14 @@ namespace BlackRussia
             return "— " + Lines[Random.Range(0, Lines.Length)];
         }
 
+        /// <summary>A bullet hit: the passer-by drops; a wounded one gets up and runs, a killed one stays down for a while.</summary>
+        public void Shot(bool killed)
+        {
+            downUntil = Time.time + (killed ? 20f : 2.5f);
+            downPose = 1f;
+            runUntil = downUntil + 5f;
+        }
+
         static bool OnRoad(Vector3 p)
         {
             float rx = Mathf.Abs(p.x - Mathf.Round(p.x / CityBuilder.Cell) * CityBuilder.Cell);
@@ -101,6 +113,7 @@ namespace BlackRussia
             float dt = Time.deltaTime;
             if (Time.time < downUntil) { SetPose(1f); return; }
             if (downPose > 0f) { downPose = Mathf.MoveTowards(downPose, 0f, 3f * dt); SetPose(downPose); return; }
+            if (Hp <= 0) Hp = 2; // a dead passer-by is back on their feet, fresh
             CheckHit();
             bool near = watcher == null || (watcher.position - transform.position).sqrMagnitude < 80f * 80f;
 

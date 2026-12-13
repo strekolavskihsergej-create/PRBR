@@ -36,6 +36,7 @@ namespace BlackRussia
             // RP layer: needs, job centre / ATMs / shops, gangs and turf, then the map that shows all of it.
             var needs = new GameObject("Needs").AddComponent<NeedsSystem>();
             needs.Init(player, ui);
+            new GameObject("Combat").AddComponent<Combat>().Init(player, ui);
             CityServices.Init(ui);
             var gangs = new GameObject("Gangs").AddComponent<GangSystem>();
             gangs.Init(player, ui);

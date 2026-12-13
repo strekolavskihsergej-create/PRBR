@@ -58,6 +58,7 @@ namespace BlackRussia
             ui.ToastText = Label(root, "Toast", new Vector2(0.5f, 0.62f), Vector2.zero, 64, TextAnchor.MiddleCenter, Palette.Jacket);
             ui.ToastText.text = "";
             ui.MakeActionButton(root);
+            ui.MakeFireButton(root);
             ui.MakeWanted(root);
             ui.MakeDialog(root);
             ui.MakeMenu(root);
@@ -215,10 +216,10 @@ namespace BlackRussia
 
         void MakeNeeds(RectTransform root)
         {
-            needFill = new Image[2];
-            string[] names = { "Сытость", "Жажда" };
-            Color[] cols = { Palette.Brick, Palette.CarBlue };
-            for (int i = 0; i < 2; i++)
+            needFill = new Image[3];
+            string[] names = { "Сытость", "Жажда", "Здоровье" };
+            Color[] cols = { Palette.Brick, Palette.CarBlue, Palette.CarGreen };
+            for (int i = 0; i < 3; i++)
             {
                 float y = -176f - i * 44f;
                 var l = Label(root, "NeedLabel" + i, new Vector2(0f, 1f), new Vector2(24f, y), 28, TextAnchor.MiddleLeft, Color.white);
@@ -256,6 +257,25 @@ namespace BlackRussia
             needFill[1].fillAmount = water;
             needFill[0].color = food < 0.2f ? Palette.Accent : Palette.Brick;
             needFill[1].color = water < 0.2f ? Palette.Accent : Palette.CarBlue;
+        }
+
+        Text fireLabel;
+
+        void MakeFireButton(RectTransform root)
+        {
+            var b = MakeButton(root, "Fire", "Огонь", new Vector2(1f, 0f), new Vector2(-400f, 90f), new Vector2(280f, 140f), Palette.Accent, Color.white, 44);
+            b.onClick.AddListener(() => InputHub.FireRequested = true);
+            fireLabel = b.GetComponentInChildren<Text>();
+        }
+
+        public void SetFire(int ammo) { if (fireLabel != null) fireLabel.text = "Огонь · " + ammo; }
+
+        /// <summary>Health 0..1 on the third bar; it turns red when low.</summary>
+        public void SetHealth(float v)
+        {
+            if (needFill == null || needFill.Length < 3) return;
+            needFill[2].fillAmount = v;
+            needFill[2].color = v < 0.25f ? Palette.Accent : Palette.CarGreen;
         }
 
         /// <summary>A small always-visible button (map, ...) in the top-right corner.</summary>

@@ -92,6 +92,12 @@ namespace BlackRussia
             }
         }
 
+        /// <summary>The hero's health ran out: the usual arrest and fine.</summary>
+        public void Caught()
+        {
+            if (Stars > 0) Bust();
+        }
+
         void Bust()
         {
             long fine = System.Math.Min(Wallet.Money, 300 + 400 * Stars);

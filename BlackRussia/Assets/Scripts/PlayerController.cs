@@ -12,6 +12,7 @@ namespace BlackRussia
         public float WalkSpeed = 4.5f;
         public float RunSpeed = 8f;
         public float Speed { get; private set; }
+        public Transform VisualRoot => visual;
 
         CharacterController cc;
         Humanoid human;

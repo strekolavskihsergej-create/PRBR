@@ -36,6 +36,18 @@ namespace BlackRussia
             return key || tap;
         }
 
+        public static bool FireRequested;
+
+        /// <summary>True once per press of the FIRE button or the F key.</summary>
+        public static bool TakeFire()
+        {
+            var kb = Keyboard.current;
+            bool key = kb != null && kb.fKey.wasPressedThisFrame;
+            bool tap = FireRequested;
+            FireRequested = false;
+            return key || tap;
+        }
+
         public static void AddLook(Vector2 delta) => look += delta;
 
         /// <summary>Look movement accumulated since the last call (pixels); includes the mouse while the right button is held.</summary>

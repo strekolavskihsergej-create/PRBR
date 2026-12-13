@@ -51,13 +51,19 @@ namespace BlackRussia
 
         static void OpenShop()
         {
-            ui.ShowMenu("Магазин", ShopText(), new[] { "Вода  ₽40", "Бургер  ₽120", "Обед  ₽200", "Закрыть" }, i =>
+            ui.ShowMenu("Магазин", ShopText(), new[] { "Вода  ₽40", "Бургер  ₽120", "Обед  ₽200", "Патроны ₽150", "Закрыть" }, i =>
             {
-                if (i == 3) { ui.CloseMenu(); return; }
-                int price = i == 0 ? 40 : i == 1 ? 120 : 200;
+                if (i == 4) { ui.CloseMenu(); return; }
+                int price = i == 0 ? 40 : i == 1 ? 120 : i == 2 ? 200 : 150;
                 if (Wallet.Money < price) { ui.SetMenuText("Не хватает денег.\n" + ShopText()); return; }
                 Wallet.Add(-price);
                 ui.SetMoney(Wallet.Money);
+                if (i == 3)
+                {
+                    Combat.Instance?.AddAmmo(12);
+                    ui.SetMenuText("Патроны куплены: 12 шт.\n" + ShopText());
+                    return;
+                }
                 var n = NeedsSystem.Instance;
                 if (n != null)
                 {

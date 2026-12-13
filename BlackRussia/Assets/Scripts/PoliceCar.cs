@@ -36,6 +36,19 @@ namespace BlackRussia
         void OnEnable() => All.Add(this);
         void OnDisable() => All.Remove(this);
 
+        /// <summary>Next time this car may shoot at the hero.</summary>
+        public float NextShot;
+        int hp = 3;
+
+        /// <summary>A bullet hit the car. Returns true once it is wrecked (and removed).</summary>
+        public bool TakeHit()
+        {
+            hp--;
+            if (hp > 0) return false;
+            Destroy(gameObject);
+            return true;
+        }
+
         void Start()
         {
             nx = dx = Idx(transform.position.x);
