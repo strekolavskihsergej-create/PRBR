@@ -115,7 +115,10 @@ namespace BlackRussia
             if (downPose > 0f) { downPose = Mathf.MoveTowards(downPose, 0f, 3f * dt); SetPose(downPose); return; }
             if (Hp <= 0) Hp = 2; // a dead passer-by is back on their feet, fresh
             CheckHit();
-            bool near = watcher == null || (watcher.position - transform.position).sqrMagnitude < 80f * 80f;
+            float far2 = watcher == null ? 0f : (watcher.position - transform.position).sqrMagnitude;
+            bool near = watcher == null || far2 < 48f * 48f;
+            // Дальше 48 м человека не рисуем вовсе: на теле 12 тысяч треугольников.
+            if (human.Root.gameObject.activeSelf != near) human.Root.gameObject.SetActive(near);
 
             if (Time.time < talkUntil || pause > 0f)
             {

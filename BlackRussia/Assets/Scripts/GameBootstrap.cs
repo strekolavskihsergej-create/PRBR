@@ -46,38 +46,54 @@ namespace BlackRussia
 
         static void SetupLight()
         {
-            // Warm low sun from the side so building faces get light/shadow variation.
+            // Тёплое солнце под углом: фасады получают свет и тень, длинные тени от домов ложатся на улицу.
             Light sun = null;
             foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional) { sun = l; break; }
             if (sun == null) sun = new GameObject("Sun").AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = Palette.Sun;
-            sun.intensity = 1.2f;
+            sun.color = new Color(1f, 0.93f, 0.82f);
+            sun.intensity = 1.9f;
             sun.shadows = LightShadows.Soft;
-            sun.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
+            sun.shadowStrength = 0.85f;
+            sun.transform.rotation = Quaternion.Euler(52f, -32f, 0f);
+            RenderSettings.sun = sun;
         }
 
         static void SetupLook()
         {
-            // Gradient ambient keeps the shaded sides alive: cool sky, neutral equator, dark warm ground.
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = Color.Lerp(Palette.SkyTop, Palette.PanelBlue, 0.2f);
-            RenderSettings.ambientEquatorColor = Color.Lerp(Palette.SkyHorizon, Palette.Sidewalk, 0.3f);
-            RenderSettings.ambientGroundColor = Color.Lerp(Palette.Asphalt, Palette.Brick, 0.25f);
-            RenderSettings.skybox = null;
+            // Небо даёт и фон, и рассеянный свет, и отражения в стёклах.
+            var sky = Resources.Load<Material>("Sky/DaySky");
+            if (sky != null)
+            {
+                RenderSettings.skybox = sky;
+                RenderSettings.ambientMode = AmbientMode.Skybox;
+                RenderSettings.ambientIntensity = 1.15f;
+                RenderSettings.reflectionIntensity = 0.9f;
+            }
+            else
+            {
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = Color.Lerp(Palette.SkyTop, Palette.PanelBlue, 0.2f);
+                RenderSettings.ambientEquatorColor = Color.Lerp(Palette.SkyHorizon, Palette.Sidewalk, 0.3f);
+                RenderSettings.ambientGroundColor = Color.Lerp(Palette.Asphalt, Palette.Brick, 0.25f);
+                RenderSettings.skybox = null;
+            }
+            DynamicGI.UpdateEnvironment();
 
+            // Лёгкая дымка вдали скрывает край города.
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = Palette.SkyHorizon;
-            RenderSettings.fogStartDistance = 70f;
-            RenderSettings.fogEndDistance = 260f;
+            RenderSettings.fogColor = new Color(0.72f, 0.78f, 0.86f);
+            RenderSettings.fogStartDistance = 90f;
+            RenderSettings.fogEndDistance = 270f;
         }
 
         static void SetupPostProcessing(Camera cam)
         {
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.backgroundColor = Palette.SkyHorizon;
+            cam.farClipPlane = 300f;
             var data = cam.GetUniversalAdditionalCameraData();
             data.renderPostProcessing = true;
 
@@ -85,13 +101,16 @@ namespace BlackRussia
             var tone = profile.Add<Tonemapping>(true);
             tone.mode.Override(TonemappingMode.ACES);
             var bloom = profile.Add<Bloom>(true);
-            bloom.intensity.Override(0.3f);
-            bloom.threshold.Override(1.0f);
+            bloom.intensity.Override(0.35f);
+            bloom.threshold.Override(0.95f);
             var vig = profile.Add<Vignette>(true);
-            vig.intensity.Override(0.22f);
+            vig.intensity.Override(0.24f);
             var color = profile.Add<ColorAdjustments>(true);
-            color.saturation.Override(8f);
-            color.contrast.Override(5f);
+            color.postExposure.Override(0.25f);
+            color.saturation.Override(12f);
+            color.contrast.Override(14f);
+            var wb = profile.Add<WhiteBalance>(true);
+            wb.temperature.Override(8f);
 
             var go = new GameObject("Global Volume");
             var vol = go.AddComponent<Volume>();

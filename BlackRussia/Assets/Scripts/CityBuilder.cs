@@ -3,57 +3,60 @@ using UnityEngine;
 
 namespace BlackRussia
 {
-    /// <summary>Builds the low-poly city at start-up: a grid of blocks separated by roads. All colours come from Palette.</summary>
+    /// <summary>
+    /// Строит город при старте: сетка кварталов, дороги с разметкой, тротуары и здания из модулей Downtown City MegaKit
+    /// (Quaternius, CC0). Дорога лежит на y = 0, тротуар на 0,2 м выше. Геометрия сетки (Blocks, Cell, Crossings)
+    /// остаётся прежней: на неё опираются машины, пешеходы, полиция и банды.
+    /// </summary>
     public static class CityBuilder
     {
         public const int Blocks = 6;
         public const float BlockSize = 30f;
         public const float RoadWidth = 12f;
         public const float Cell = BlockSize + RoadWidth;
+        const float Walk = 3f;      // ширина тротуара
+        const float Curb = 0.2f;    // высота бордюра над дорогой
 
         /// <summary>World positions of all road crossings (the places jobs happen).</summary>
         public static readonly List<Vector3> Crossings = new List<Vector3>();
 
+        static Transform buildings;
+        static Transform root;
+        static readonly Dictionary<string, GameObject> archetypes = new Dictionary<string, GameObject>();
+        static GameObject holder;
+
         public static Transform Build(int seed)
         {
             Crossings.Clear();
+            archetypes.Clear();
             var rng = new System.Random(seed);
-            var root = new GameObject("City").transform;
+            root = new GameObject("City").transform;
             // Дома лежат отдельно от статически склеенного города, чтобы камера отсекала их по одному.
             buildings = new GameObject("Buildings").transform;
+            holder = new GameObject("BuildingTemplates");
+            holder.SetActive(false);
             float half = (Blocks - 1) * 0.5f;
             float extent = Blocks * Cell + 40f;
 
-            // One big asphalt slab; blocks are raised on top of it.
-            Cube(root, "Ground", new Vector3(0, -0.5f, 0), new Vector3(extent, 1f, extent), Palette.Asphalt, true);
+            Collider(root, "Ground", new Vector3(0, -0.5f, 0), new Vector3(extent, 1f, extent));
+            Slab(root, "Asphalt", new Vector3(0, 0.0f, 0), extent, extent, Facades.Mat("MI_Asphalt"), 6f);
 
             for (int i = 0; i < Blocks; i++)
             {
                 for (int j = 0; j < Blocks; j++)
                 {
                     var c = new Vector3((i - half) * Cell, 0f, (j - half) * Cell);
-                    Cube(root, "Sidewalk", c + new Vector3(0, 0.15f, 0), new Vector3(BlockSize, 0.3f, BlockSize), Palette.Sidewalk, true);
-                    BuildLot(root, c, rng);
+                    BuildBlock(c, rng);
                 }
             }
 
-            // Road crossings and centre lines
             for (int i = 0; i < Blocks - 1; i++)
             {
                 float rx = (i - half + 0.5f) * Cell;
                 for (int j = 0; j < Blocks - 1; j++)
                     Crossings.Add(new Vector3(rx, 0f, (j - half + 0.5f) * Cell));
             }
-            float len = Blocks * Cell;
-            for (int k = 0; k < Blocks - 1; k++)
-            {
-                float r = (k - half + 0.5f) * Cell;
-                for (float t = -len / 2f + 4f; t < len / 2f; t += 8f)
-                {
-                    Cube(root, "Mark", new Vector3(r, 0.02f, t), new Vector3(0.4f, 0.04f, 3.5f), Palette.RoadMark, false);
-                    Cube(root, "Mark", new Vector3(t, 0.02f, r), new Vector3(3.5f, 0.04f, 0.4f), Palette.RoadMark, false);
-                }
-            }
+            Markings(half);
 
             // Invisible walls keep cars and the hero on the slab.
             float edge = extent * 0.5f - 2f;
@@ -72,130 +75,311 @@ namespace BlackRussia
             return root;
         }
 
-        static void BuildLot(Transform root, Vector3 c, System.Random rng)
+        // ---------- квартал ----------
+
+        static Facades.Acc props;
+
+        static void BuildBlock(Vector3 c, System.Random rng)
         {
-            double kind = rng.NextDouble();
-            if (kind < 0.18) { BuildPark(root, c, rng); return; }
+            props = new Facades.Acc();
+            BuildBlockInner(c, rng);
+            Street(c, rng);
+            props.Finish("Props").transform.SetParent(root, false);
+        }
 
-            if (BuildRing(c, rng)) return;
-
-            // Courtyard-style block: 1-2 buildings with a flat roof slab each.
-            Color[] walls = { Palette.PanelBeige, Palette.PanelBlue, Palette.Brick };
-            var wall = walls[rng.Next(walls.Length)];
-            if (kind < 0.55)
+        /// <summary>Фонари, урны и гидранты на тротуарах квартала.</summary>
+        static void Street(Vector3 c, System.Random rng)
+        {
+            float off = BlockSize * 0.5f - 0.75f;
+            for (int side = 0; side < 4; side++)
             {
-                float h = 14f + (float)rng.NextDouble() * 22f;
-                Building(root, c, new Vector3(BlockSize - 6f, h, BlockSize - 6f), wall);
+                float yaw = side * 90f;
+                var rot = Quaternion.Euler(0f, yaw, 0f);
+                var y = new Vector3(0f, Curb, 0f);
+                var lamp = c + rot * new Vector3(0f, 0f, off) + y;
+                Props.Lamp(props, lamp, yaw);
+                Collider(root, "LampPost", lamp + new Vector3(0f, 3f, 0f), new Vector3(0.3f, 6f, 0.3f));
+                if (rng.NextDouble() < 0.5)
+                {
+                    var bin = c + rot * new Vector3(-8f + (float)rng.NextDouble() * 3f, 0f, off - 0.3f) + y;
+                    Props.Bin(props, bin);
+                    Collider(root, "Bin", bin + new Vector3(0f, 0.45f, 0f), new Vector3(0.5f, 0.9f, 0.5f));
+                }
+                if (rng.NextDouble() < 0.4) Props.Hydrant(props, c + rot * new Vector3(9f + (float)rng.NextDouble() * 2f, 0f, off) + y, yaw);
+            }
+        }
+
+        static void BuildBlockInner(Vector3 c, System.Random rng)
+        {
+            Sidewalk(c);
+            float inner = BlockSize - Walk * 2f;
+            // Подложка квартала: коллайдер на уровне тротуара и бетонное покрытие внутри.
+            Collider(root, "Lot", c + new Vector3(0, Curb * 0.5f, 0), new Vector3(BlockSize, Curb, BlockSize));
+            double kind = rng.NextDouble();
+            var lot = c + new Vector3(0, Curb, 0);
+
+            if (kind < 0.12) { Park(lot, inner, rng); StreetTrees(c, rng); return; }
+            Slab(root, "Pave", c + new Vector3(0, Curb + 0.01f, 0), inner, inner, Facades.Mat("MI_Concrete"), 4f);
+            if (kind < 0.36)
+            {
+                // Четыре дома по углам двора, фасады наружу.
+                for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        var style = PickStyle(rng);
+                        int floors = new[] { 3, 4, 5 }[rng.Next(3)];
+                        Place(5, 5, floors, style, lot + new Vector3(sx * 6f, 0, sz * 6f), sz > 0 ? 0f : 180f);
+                    }
+            }
+            else if (kind < 0.60)
+            {
+                // Два длинных дома вдоль северной и южной улиц.
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    var style = PickStyle(rng);
+                    int floors = new[] { 3, 4, 5 }[rng.Next(3)];
+                    Place(11, 5, floors, style, lot + new Vector3(0, 0, sz * 7f), sz > 0 ? 0f : 180f);
+                }
+            }
+            else if (kind < 0.82)
+            {
+                // Башня посередине.
+                int floors = new[] { 5, 6, 8 }[rng.Next(3)];
+                Place(9, 9, floors, PickStyle(rng), lot, rng.Next(4) * 90f);
             }
             else
             {
-                float w = (BlockSize - 8f) * 0.5f;
-                for (int s = -1; s <= 1; s += 2)
-                {
-                    float h = 8f + (float)rng.NextDouble() * 14f;
-                    var wc = walls[rng.Next(walls.Length)];
-                    Building(root, c + new Vector3(s * (w * 0.5f + 1.5f), 0, 0), new Vector3(w, h, BlockSize - 8f), wc);
-                }
+                string[] heroes = { "Building_Large_2", "Building_Medium_2_001", "Building_Small_1" };
+                PlaceHero(heroes[rng.Next(heroes.Length)], lot, rng.Next(2) * 180f);
             }
+            StreetTrees(c, rng);
         }
 
-        static Transform buildings;
-
-        // Модели Kenney City Kit (CC0): коммерческие дома и частные дома.
-        static readonly string[] Commercial = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n" };
-        static readonly string[] Skyscrapers = { "a", "b", "c", "d", "e" };
-        static readonly string[] Houses = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u" };
-
-        /// <summary>Квартал из 8 домов фасадами на улицу и высоткой или двориком в центре. false, если моделей нет.</summary>
-        static bool BuildRing(Vector3 c, System.Random rng)
+        static Facades.Style PickStyle(System.Random rng)
         {
-            bool commercial = rng.NextDouble() < 0.6;
-            string kit = commercial ? "Commercial" : "Suburban";
-            string[] names = commercial ? Commercial : Houses;
-            string Pick() => "Kenney/" + kit + "/" + (commercial ? "building-" : "building-type-") + names[rng.Next(names.Length)];
-            if (Resources.Load<GameObject>(Pick()) == null) return false;
+            double r = rng.NextDouble();
+            if (r < 0.40) return Facades.Style.Brick;
+            if (r < 0.65) return Facades.Style.Pale;
+            if (r < 0.85) return Facades.Style.Stone;
+            return Facades.Style.Modern;
+        }
 
-            const float inset = 3f;
-            float cell = (BlockSize - inset * 2f) / 3f;
-            float width = cell - 0.6f;
-            for (int gx = -1; gx <= 1; gx++)
+        /// <summary>Ставит копию здания (собирая его в первый раз) и даёт ей коллайдер по габаритам.</summary>
+        static void Place(int nx, int nz, int floors, Facades.Style style, Vector3 pos, float yaw)
+        {
+            string key = nx + "x" + nz + "x" + floors + "_" + style;
+            GameObject tpl, low;
+            if (!archetypes.TryGetValue(key, out tpl))
             {
-                for (int gz = -1; gz <= 1; gz++)
-                {
-                    var pos = c + new Vector3(gx * cell, 0.3f, gz * cell);
-                    if (gx == 0 && gz == 0)
-                    {
-                        if (commercial && rng.NextDouble() < 0.6)
-                            PlaceModel("Kenney/Commercial/building-skyscraper-" + Skyscrapers[rng.Next(Skyscrapers.Length)], pos, 0f, width);
-                        else
-                            PlaceModel("Kenney/Suburban/tree-large", pos, rng.Next(4) * 90f, cell * 0.9f);
-                        continue;
-                    }
-                    float yaw = gz != 0 ? (gz > 0 ? 0f : 180f) : (gx > 0 ? 90f : 270f);
-                    PlaceModel(Pick(), pos, yaw, width);
-                }
+                tpl = Facades.Build(nx, nz, floors, style, key.GetHashCode());
+                tpl.transform.SetParent(holder.transform, false);
+                archetypes[key] = tpl;
+                low = Facades.Build(nx, nz, floors, style, key.GetHashCode(), true);
+                low.transform.SetParent(holder.transform, false);
+                archetypes[key + "_low"] = low;
             }
-            return true;
-        }
-
-        /// <summary>Ставит модель на землю, масштабирует до заданной ширины и даёт ей коробочный коллайдер.</summary>
-        static void PlaceModel(string path, Vector3 pos, float yaw, float width)
-        {
-            var prefab = Resources.Load<GameObject>(path);
-            if (prefab == null) return;
-            var go = Object.Instantiate(prefab, buildings);
-            go.name = prefab.name;
-            var rs = go.GetComponentsInChildren<Renderer>();
-            if (rs.Length == 0) { Object.Destroy(go); return; }
-            var b = rs[0].bounds;
-            foreach (var r in rs) b.Encapsulate(r.bounds);
-            float s = width / Mathf.Max(b.size.x, b.size.z);
-            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
-            go.transform.localScale = Vector3.one * s;
-            if (path.EndsWith("tree-large")) return;
+            else low = archetypes[key + "_low"];
+            float w = nx * Facades.Cell, d = nz * Facades.Cell, h = floors * Facades.FloorH + 0.4f;
+            var go = WithLod(tpl, low, pos, Quaternion.Euler(0f, yaw, 0f), h);
             var box = go.AddComponent<BoxCollider>();
-            // Границы сняты у начала координат до масштаба, поэтому это локальные размеры модели.
-            box.center = b.center;
-            box.size = b.size;
+            box.center = new Vector3(0f, h * 0.5f, 0f);
+            box.size = new Vector3(w, h, d);
         }
 
-        static void Building(Transform root, Vector3 c, Vector3 size, Color wall)
+        /// <summary>Здание из двух версий: подробной вблизи и лёгкой издалека (переход примерно на 45 м).</summary>
+        static GameObject WithLod(GameObject near, GameObject far, Vector3 pos, Quaternion rot, float height)
         {
-            Cube(root, "Building", c + new Vector3(0, 0.3f + size.y * 0.5f, 0), size, wall, true);
-            Cube(root, "Roof", c + new Vector3(0, 0.3f + size.y + 0.25f, 0), new Vector3(size.x + 0.8f, 0.5f, size.z + 0.8f), Palette.Roof, false);
-            // A darker plinth gives the facade a low-poly "layered" read from street level.
-            Cube(root, "Plinth", c + new Vector3(0, 0.3f + 1.2f, 0), new Vector3(size.x + 0.4f, 2.4f, size.z + 0.4f), Palette.Roof, false);
+            var go = new GameObject(near.name);
+            go.transform.SetParent(buildings, false);
+            go.transform.SetPositionAndRotation(pos, rot);
+            var a = Object.Instantiate(near, go.transform); a.transform.localPosition = Vector3.zero; a.transform.localRotation = Quaternion.identity;
+            var b = Object.Instantiate(far, go.transform); b.transform.localPosition = Vector3.zero; b.transform.localRotation = Quaternion.identity;
+            var lg = go.AddComponent<LODGroup>();
+            // Относительная высота на экране: height / (2 · d · tan(fov/2)); для d = 45 м и fov 40° это около height / 33.
+            float t0 = Mathf.Clamp(height / 33f, 0.12f, 0.8f);
+            lg.SetLODs(new[]
+            {
+                new LOD(t0, a.GetComponentsInChildren<Renderer>()),
+                new LOD(0.01f, b.GetComponentsInChildren<Renderer>()),
+            });
+            lg.fadeMode = LODFadeMode.None;
+            lg.RecalculateBounds();
+            return go;
         }
 
-        static void BuildPark(Transform root, Vector3 c, System.Random rng)
+        static void PlaceHero(string name, Vector3 lot, float yaw)
         {
-            Cube(root, "Grass", c + new Vector3(0, 0.34f, 0), new Vector3(BlockSize - 2f, 0.08f, BlockSize - 2f), Palette.Grass, false);
-            int trees = 7 + rng.Next(4);
+            Vector3 size, centre;
+            switch (name)
+            {
+                case "Building_Large_2": size = new Vector3(20.6f, 28f, 16.6f); centre = new Vector3(-1f, 14f, -8f); break;
+                case "Building_Medium_2_001": size = new Vector3(15.1f, 25f, 13.1f); centre = new Vector3(0f, 12.5f, -6f); break;
+                default: size = new Vector3(12.5f, 17f, 14.5f); centre = new Vector3(1f, 8.5f, -5f); break;
+            }
+            GameObject tpl, low;
+            if (!archetypes.TryGetValue(name, out tpl))
+            {
+                tpl = Facades.Hero(name);
+                if (tpl == null) return;
+                tpl.transform.SetParent(holder.transform, false);
+                archetypes[name] = tpl;
+                low = Facades.HeroLow(name, centre, size);
+                low.transform.SetParent(holder.transform, false);
+                archetypes[name + "_low"] = low;
+            }
+            else low = archetypes[name + "_low"];
+            // Опорная точка здания посередине его передней грани, тело уходит в -Z.
+            var rot = Quaternion.Euler(0f, yaw, 0f);
+            var pos = lot - rot * new Vector3(centre.x, 0f, centre.z);
+            var go = WithLod(tpl, low, pos, rot, size.y);
+            go.name = name;
+            var box = go.AddComponent<BoxCollider>();
+            box.center = centre;
+            box.size = size;
+            Slab(root, "Pave", lot + new Vector3(0, 0.01f, 0), BlockSize - Walk * 2f, BlockSize - Walk * 2f, Facades.Mat("MI_Concrete"), 4f);
+        }
+
+        static void Park(Vector3 lot, float inner, System.Random rng)
+        {
+            Slab(root, "Grass", lot + new Vector3(0, 0.01f, 0), inner, inner, Palette.Mat(Palette.Grass), 0f);
+            int trees = 8 + rng.Next(5);
             for (int t = 0; t < trees; t++)
             {
-                var p = c + new Vector3((float)(rng.NextDouble() - 0.5) * (BlockSize - 8f), 0.3f, (float)(rng.NextDouble() - 0.5) * (BlockSize - 8f));
-                float s = 0.8f + (float)rng.NextDouble() * 0.7f;
-                Cube(root, "Trunk", p + new Vector3(0, 1.2f * s, 0), new Vector3(0.5f * s, 2.4f * s, 0.5f * s), Palette.Trunk, false);
-                // A cube tipped onto its corner reads as a faceted low-poly crown (Unity's sphere is too smooth for this style).
-                var crown = Cube(root, "Crown", p + new Vector3(0, 3.6f * s, 0), new Vector3(2.6f * s, 2.6f * s, 2.6f * s), Palette.Leaves, false);
-                crown.transform.rotation = Quaternion.Euler(35f, (float)rng.NextDouble() * 90f, 45f);
+                var p = lot + new Vector3((float)(rng.NextDouble() - 0.5) * (inner - 4f), 0f, (float)(rng.NextDouble() - 0.5) * (inner - 4f));
+                Props.Tree(props, p, rng.Next(360), 6f + (float)rng.NextDouble() * 3f, rng);
+                Collider(root, "Trunk", p + new Vector3(0f, 1.5f, 0f), new Vector3(0.45f, 3f, 0.45f));
             }
         }
 
-        static GameObject Cube(Transform parent, string name, Vector3 pos, Vector3 scale, Color color, bool collider)
-            => Shape(PrimitiveType.Cube, parent, name, pos, scale, color, collider);
-
-        static GameObject Shape(PrimitiveType type, Transform parent, string name, Vector3 pos, Vector3 scale, Color color, bool collider)
+        static void StreetTrees(Vector3 c, System.Random rng)
         {
-            var go = GameObject.CreatePrimitive(type);
-            go.name = name;
+            // Деревья в линейку вдоль улицы на кромке тротуара.
+            for (int side = 0; side < 4; side++)
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    float along = (k == 0 ? -7f : 7f) + (float)(rng.NextDouble() - 0.5) * 3f;
+                    float off = BlockSize * 0.5f - 0.9f;
+                    Vector3 p;
+                    switch (side)
+                    {
+                        case 0: p = new Vector3(along, 0, off); break;
+                        case 1: p = new Vector3(off, 0, along); break;
+                        case 2: p = new Vector3(along, 0, -off); break;
+                        default: p = new Vector3(-off, 0, along); break;
+                    }
+                    if (rng.NextDouble() < 0.7)
+                    {
+                        var at = c + p + new Vector3(0, Curb, 0);
+                        Props.Tree(props, at, rng.Next(360), 5f + (float)rng.NextDouble() * 1.5f, rng);
+                        Collider(root, "Trunk", at + new Vector3(0f, 1.5f, 0f), new Vector3(0.4f, 3f, 0.4f));
+                    }
+                }
+            }
+        }
+
+        // ---------- тротуары и разметка ----------
+
+        /// <summary>Кольцо тротуара из модулей 3 м вокруг квартала: бордюр смотрит на дорогу, углы скруглены.</summary>
+        static void Sidewalk(Vector3 c)
+        {
+            var acc = new Facades.Acc();
+            float h = BlockSize * 0.5f - Walk * 0.5f; // центр крайнего модуля
+            int n = Mathf.RoundToInt(BlockSize / Walk);
+            for (int side = 0; side < 4; side++)
+            {
+                float yaw = side * 90f;
+                for (int i = 1; i < n - 1; i++)
+                {
+                    float a = -h + i * Walk;
+                    Vector3 p;
+                    switch (side)
+                    {
+                        case 0: p = new Vector3(a, 0, h); break;
+                        case 1: p = new Vector3(h, 0, -a); break;
+                        case 2: p = new Vector3(-a, 0, -h); break;
+                        default: p = new Vector3(-h, 0, a); break;
+                    }
+                    acc.Add("Sidewalk_Straight_3m", c + p + new Vector3(0, Curb, 0), yaw + SideYaw);
+                }
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                var p = new Vector3(k == 0 || k == 3 ? h : -h, 0, k < 2 ? h : -h);
+                acc.Add("Sidewalk_Corner_Round_3m", c + p + new Vector3(0, Curb, 0), k * 90f + CornerYaw);
+            }
+            var go = acc.Finish("Sidewalk");
+            go.transform.SetParent(root, false);
+        }
+
+        /// <summary>Поворот модулей тротуара относительно стороны (подбирается так, чтобы бордюр был у дороги).</summary>
+        public static float SideYaw = 0f;
+        public static float CornerYaw = 0f;
+
+        static void Markings(float half)
+        {
+            var acc = new Facades.Acc();
+            float y = Curb;     // модули разметки лежат на 0,1 м выше «своей» дороги, а та на 0,2 м ниже нуля
+            float len = Blocks * Cell * 0.5f;
+            for (int k = 0; k < Blocks - 1; k++)
+            {
+                float r = (k - half + 0.5f) * Cell;
+                for (int n = -3; n <= 2; n++)
+                {
+                    foreach (float d in new[] { 14f, 20f, 26f })
+                    {
+                        float t = n * Cell + d;
+                        if (Mathf.Abs(t) > len) continue;
+                        // дорога вдоль X (z = r) и дорога вдоль Z (x = r)
+                        acc.Add("Decal_DoubleYellow_Straight", new Vector3(t, y, r), 0f);
+                        acc.Add("Decal_BrokenLine_Straight", new Vector3(t, y, r + 3f), 0f);
+                        acc.Add("Decal_BrokenLine_Straight", new Vector3(t, y, r - 3f), 0f);
+                        acc.Add("Decal_DoubleYellow_Straight", new Vector3(r, y, t), 90f);
+                        acc.Add("Decal_BrokenLine_Straight", new Vector3(r + 3f, y, t), 90f);
+                        acc.Add("Decal_BrokenLine_Straight", new Vector3(r - 3f, y, t), 90f);
+                    }
+                }
+            }
+            foreach (var cr in Crossings)
+            {
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    acc.Add("Decal_Crosswalk_Wide", new Vector3(cr.x + s * 8.5f, y, cr.z), 0f);
+                    acc.Add("Decal_Crosswalk_Wide", new Vector3(cr.x, y, cr.z + s * 8.5f), 90f);
+                }
+            }
+            var go = acc.Finish("Markings");
+            go.transform.SetParent(root, false);
+        }
+
+        // ---------- мелочи ----------
+
+        /// <summary>Невидимый коллайдер (без меша, чтобы статическая склейка его не трогала).</summary>
+        static void Collider(Transform parent, string name, Vector3 pos, Vector3 size)
+        {
+            var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.position = pos;
-            go.transform.localScale = scale;
-            go.GetComponent<Renderer>().sharedMaterial = Palette.Mat(color);
-            if (!collider) Object.Destroy(go.GetComponent<Collider>());
+            go.AddComponent<BoxCollider>().size = size;
             go.isStatic = true;
-            return go;
+        }
+
+        /// <summary>Плоская плита: видна только верхняя грань, UV в метрах (tile — размер повтора текстуры), нужна для асфальта и покрытий.</summary>
+        static void Slab(Transform parent, string name, Vector3 center, float w, float d, Material m, float tile)
+        {
+            var mesh = new Mesh { name = name };
+            float x = w * 0.5f, z = d * 0.5f;
+            mesh.vertices = new[] { new Vector3(-x, 0, -z), new Vector3(-x, 0, z), new Vector3(x, 0, z), new Vector3(x, 0, -z) };
+            mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            float u = tile > 0f ? w / tile : 1f, v = tile > 0f ? d / tile : 1f;
+            mesh.uv = new[] { new Vector2(0, 0), new Vector2(0, v), new Vector2(u, v), new Vector2(u, 0) };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = m;
+            go.isStatic = true;
         }
     }
 }

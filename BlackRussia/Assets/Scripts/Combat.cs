@@ -48,14 +48,28 @@ namespace BlackRussia
             ui.SetFire(Ammo);
         }
 
+        // Кисть тела Quaternius: пальцы смотрят вдоль -Z кости, большой палец — вдоль +Y, ладонь — к +X.
+        // Висит: ствол вперёд (+Y кости), рукоять вдоль пальцев. В прицеле: ствол вдоль пальцев (-Z), мушка вверх (+Y).
+        static readonly Vector3 RestPos = new Vector3(0.02f, 0f, 0f), AimPos = new Vector3(0.02f, 0.07f, -0.07f);
+        static readonly Quaternion RestRot = Quaternion.LookRotation(new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f));
+        static readonly Quaternion AimRot = Quaternion.Euler(0f, 180f, 0f);
+
         void BuildPistol()
         {
             // In the right hand: hanging, the barrel points forward; raised, the arms hold it out (see Update).
             gun = new GameObject("Pistol").transform;
             gun.SetParent(player.RightHand, false);
-            gun.localPosition = new Vector3(0f, -0.05f, 0.03f);
-            Block(gun, "Slide", new Vector3(0f, 0.02f, 0.1f), new Vector3(0.06f, 0.09f, 0.24f), Palette.Shadow);
-            Block(gun, "Grip", new Vector3(0f, -0.07f, 0.0f), new Vector3(0.055f, 0.16f, 0.07f), Palette.Shadow);
+            gun.localPosition = RestPos;
+            gun.localRotation = RestRot;
+            var steel = new Color(0.10f, 0.10f, 0.11f);
+            Block(gun, "Slide", new Vector3(0f, 0.025f, 0.1f), new Vector3(0.034f, 0.042f, 0.21f), steel);
+            Block(gun, "Barrel", new Vector3(0f, 0.018f, 0.225f), new Vector3(0.016f, 0.016f, 0.05f), new Color(0.05f, 0.05f, 0.06f));
+            Block(gun, "Frame", new Vector3(0f, -0.005f, 0.085f), new Vector3(0.03f, 0.022f, 0.15f), new Color(0.16f, 0.16f, 0.17f));
+            var grip = new GameObject("Grip").transform;
+            grip.SetParent(gun, false);
+            grip.localPosition = new Vector3(0f, -0.045f, 0.015f);
+            grip.localRotation = Quaternion.Euler(14f, 0f, 0f);
+            Block(grip, "GripBody", Vector3.zero, new Vector3(0.032f, 0.105f, 0.045f), new Color(0.08f, 0.07f, 0.07f));
         }
 
         static void Block(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
@@ -108,7 +122,12 @@ namespace BlackRussia
 
             // Arms come up for a moment after a shot; the pistol turns with them.
             player.Body.SetAim(Time.time < aimUntil);
-            if (gun != null) gun.localRotation = Quaternion.Slerp(Quaternion.identity, Quaternion.Euler(90f, 0f, 0f), player.Body.AimAmount);
+            if (gun != null)
+            {
+                float a = player.Body.AimAmount;
+                gun.localRotation = Quaternion.Slerp(RestRot, AimRot, a);
+                gun.localPosition = Vector3.Lerp(RestPos, AimPos, a);
+            }
         }
 
         void Fire()
@@ -120,6 +139,7 @@ namespace BlackRussia
 
             nextFire = Time.time + FireCooldown;
             aimUntil = Time.time + AimSeconds;
+            player.Body.Shoot();
             Ammo--;
             ui.SetFire(Ammo);
 

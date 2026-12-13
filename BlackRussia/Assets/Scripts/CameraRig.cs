@@ -35,6 +35,11 @@ namespace BlackRussia
 
             var vcam = new GameObject("CM Third Person").AddComponent<CinemachineCamera>();
             vcam.Follow = rig.transform;
+            // Объектив берёт камера Cinemachine, а не Camera: без этого дальняя плоскость остаётся 5000 м.
+            var lens = vcam.Lens;
+            lens.FarClipPlane = 300f;
+            lens.NearClipPlane = 0.3f;
+            vcam.Lens = lens;
             var body = vcam.gameObject.AddComponent<CinemachineThirdPersonFollow>();
             body.CameraDistance = 6.5f;
             body.ShoulderOffset = new Vector3(0.5f, 0f, 0f);

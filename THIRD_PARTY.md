@@ -4,8 +4,11 @@
 
 | Что | Автор | Лицензия | Где лежит | Для чего |
 |---|---|---|---|---|
-| City Kit (Commercial) 2.1 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Commercial/` | Здания и небоскрёбы |
-| City Kit (Suburban) 2.0 | Kenney | CC0 1.0 | `BlackRussia/Assets/Resources/Kenney/Suburban/` | Частные дома и деревья |
+| Downtown City MegaKit [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/Downtown/` | Модули фасадов, тротуары, разметка, три готовых здания (текстуры уменьшены) |
+| Universal Base Characters [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/` | Тела мужчины и женщины, причёски, брови, глаза (текстуры уменьшены) |
+| Universal Animation Library [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/UAL.fbx` | Анимации: ожидание, ходьба, бег, спринт, стойка и выстрел с пистолетом |
+
+Деревья, фонари, урны и гидранты, текстура листвы, шейдер людей (`Assets/Shaders/Person.shader`) и маски одежды написаны или сгенерированы нами. Маски (`Male_mask.png`, `Female_mask.png`) получены из UV-развёртки тела Quaternius, поэтому наследуют его CC0.
 
 ## Идеи из чужих репозиториев (код не копировался)
 
@@ -21,7 +24,9 @@
 
 ## Откуда взято
 
-Файлы наборов Kenney скачаны с зеркала на OpenGameArt (страницы `city-kit-commercial`, `city-kit-suburban`), потому что сайт kenney.nl не отдаёт файлы скриптам. Наборы Car Kit и Mini Characters удалены из проекта: кузова машин и тела людей теперь строятся кодом (`CarBodyBuilder.cs`, `HumanBuilder.cs`). В каждой папке лежит `License.txt` из архива, в нём указано CC0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Kenney (www.kenney.nl)».
+Три набора Quaternius скачаны со страниц автора на itch.io (quaternius.itch.io) бесплатным путём «No thanks, just take me to the downloads», без оплаты. Платные «Source»-версии не покупались. В папках лежат `License.txt` из архивов (`Downtown/License.txt`, `People/License_UBC.txt`, `People/License_UAL.txt`), в них указано CC0 1.0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Quaternius (quaternius.com)».
+
+Наборы Kenney (City Kit Commercial и Suburban, Car Kit, Mini Characters) из проекта удалены: здания теперь собираются из модулей Quaternius, деревья и мелочь строятся кодом (`Props.cs`), кузова машин строятся кодом (`CarBodyBuilder.cs`), а люди стоят на телах Quaternius.
 
 ## Как добавлять новое
 
@@ -30,4 +35,4 @@
 3. Если лицензия не CC0 и не MIT, отметить это и решить вопрос до публикации.
 
 Пока открытые вопросы по лицензиям:
-- Только Kenney CC0 на сегодня. Остальные кандидаты (контроллер машины MIT, пакеты движения людей) ещё не подключены.
+- Всё стороннее на сегодня под CC0 (Quaternius). Остальные кандидаты (контроллер машины MIT, PBR-текстуры ambientCG) ещё не подключены.
