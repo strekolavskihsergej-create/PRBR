@@ -2,102 +2,133 @@ using UnityEngine;
 
 namespace BlackRussia
 {
-    /// <summary>A low-poly person built from cubes. Limbs hang from hip/shoulder pivots so they swing like limbs, not like spinning bars.</summary>
+    /// <summary>
+    /// A person on a procedural skinned body (HumanBuilder). Walks and runs with a stride: the knees bend in the swing,
+    /// the hips drop so the lower leg stays on the ground, the arms swing against the legs. At rest the chest breathes.
+    /// SetAim raises both arms to hold a pistol.
+    /// </summary>
     public class Humanoid
     {
-        public Transform Root;
-        Transform torso, legL, legR, armL, armR;
-        float phase;
-
-        /// <summary>Модели Kenney Mini Characters (CC0) для прохожих.</summary>
+        /// <summary>Looks for passers-by and NPCs (see HumanBuilder presets).</summary>
         public static readonly string[] CitizenModels =
         {
-            "character-male-a", "character-male-b", "character-male-c", "character-male-d", "character-male-e", "character-male-f", "character-male-g",
-            "character-female-a", "character-female-b", "character-female-c", "character-female-d", "character-female-e", "character-female-f",
+            "male-a", "male-b", "male-c", "male-d", "male-e", "male-f", "male-g",
+            "female-a", "female-b", "female-c", "female-d", "female-e", "female-f",
         };
 
-        // Модель 0,67 м ростом, по масштабу города нужен человек около 1,8 м.
-        const float ModelScale = 2.7f;
-        Animator anim;
+        public Transform Root;   // the whole body; Pedestrian tips it over when knocked down
+
+        HumanBuilder.Model model;
+        Transform[] bones;
+        float phase, breathOffset, aimTarget, aimAmount;
+
+        /// <summary>0 with the arms at the sides, 1 with the pistol up.</summary>
+        public float AimAmount => aimAmount;
+        public Transform RightHand => bones[(int)HumanBuilder.Bone.HandR];
 
         public static Humanoid Build(Transform parent, Color jacket, Color pants, Color hair, Color skin, string model = null)
         {
-            var h = new Humanoid { Root = new GameObject("Visual").transform };
+            var m = HumanBuilder.Get(model);
+            var h = new Humanoid { Root = new GameObject("Visual").transform, model = m, breathOffset = Random.value * 6.28f };
             h.Root.SetParent(parent, false);
 
-            if (model != null)
+            // Bones at their rest places, each one under its parent.
+            h.bones = new Transform[(int)HumanBuilder.Bone.Count];
+            for (int i = 0; i < h.bones.Length; i++)
             {
-                var prefab = Resources.Load<GameObject>("Kenney/Characters/" + model);
-                var ctrl = Resources.Load<RuntimeAnimatorController>("Kenney/Characters/CharacterAnimator");
-                if (prefab != null && ctrl != null)
-                {
-                    var m = Object.Instantiate(prefab, h.Root);
-                    m.name = "Model";
-                    m.transform.localPosition = Vector3.zero;
-                    m.transform.localScale = Vector3.one * ModelScale;
-                    foreach (var c in m.GetComponentsInChildren<Collider>()) Object.Destroy(c);
-                    if (!m.TryGetComponent(out h.anim)) h.anim = m.AddComponent<Animator>();
-                    h.anim.runtimeAnimatorController = ctrl;
-                    h.anim.applyRootMotion = false;
-                    h.anim.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
-                    return h;
-                }
+                int p = HumanBuilder.Parent[i];
+                var bone = new GameObject(((HumanBuilder.Bone)i).ToString()).transform;
+                bone.SetParent(p < 0 ? h.Root : h.bones[p], false);
+                bone.localPosition = m.Rest[i] - (p < 0 ? Vector3.zero : m.Rest[p]);
+                h.bones[i] = bone;
             }
 
-            h.torso = Part(h.Root, "Torso", new Vector3(0, 1.1f, 0), new Vector3(0.62f, 0.7f, 0.36f), jacket);
-            Part(h.Root, "Head", new Vector3(0, 1.67f, 0), new Vector3(0.38f, 0.38f, 0.38f), skin).localRotation = Quaternion.Euler(0, 45f, 0);
-            Part(h.Root, "Hair", new Vector3(0, 1.88f, -0.02f), new Vector3(0.42f, 0.14f, 0.42f), hair).localRotation = Quaternion.Euler(0, 45f, 0);
-            h.legL = Limb(h.Root, "LegL", new Vector3(-0.16f, 0.8f, 0), new Vector3(0.22f, 0.8f, 0.24f), pants);
-            h.legR = Limb(h.Root, "LegR", new Vector3(0.16f, 0.8f, 0), new Vector3(0.22f, 0.8f, 0.24f), pants);
-            h.armL = Limb(h.Root, "ArmL", new Vector3(-0.42f, 1.43f, 0), new Vector3(0.16f, 0.62f, 0.2f), jacket);
-            h.armR = Limb(h.Root, "ArmR", new Vector3(0.42f, 1.43f, 0), new Vector3(0.16f, 0.62f, 0.2f), jacket);
+            var body = new GameObject("Body").transform;
+            body.SetParent(h.Root, false);
+            var smr = body.gameObject.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = m.Mesh;
+            smr.bones = h.bones;
+            smr.rootBone = h.bones[0];
+            smr.sharedMaterials = Materials(jacket, pants, hair, skin);
+            smr.quality = SkinQuality.Bone2;
+            smr.updateWhenOffscreen = false;
+            smr.localBounds = new Bounds(new Vector3(0f, m.Height * 0.5f, 0f), new Vector3(1.3f, m.Height * 1.4f, 1.3f));
             return h;
         }
 
-        static Transform Limb(Transform parent, string name, Vector3 pivotPos, Vector3 size, Color color)
+        static Material[] Materials(Color jacket, Color pants, Color hair, Color skin)
         {
-            var pivot = new GameObject(name + "Pivot").transform;
-            pivot.SetParent(parent, false);
-            pivot.localPosition = pivotPos;
-            Part(pivot, name, new Vector3(0, -size.y * 0.5f, 0), size, color);
-            return pivot;
+            var mats = new Material[(int)HumanBuilder.Mat.Count];
+            mats[(int)HumanBuilder.Mat.Skin] = Palette.Surface("skin_" + Hex(skin), skin, 0f, 0.35f);
+            mats[(int)HumanBuilder.Mat.Cloth] = Palette.Surface("cloth_" + Hex(jacket), jacket, 0f, 0.5f);
+            mats[(int)HumanBuilder.Mat.Pants] = Palette.Surface("pants_" + Hex(pants), pants, 0f, 0.55f);
+            mats[(int)HumanBuilder.Mat.Hair] = Palette.Surface("hair_" + Hex(hair), hair, 0f, 0.3f);
+            mats[(int)HumanBuilder.Mat.Shoes] = Palette.Surface("shoes", new Color(0.12f, 0.10f, 0.09f), 0f, 0.45f);
+            return mats;
         }
 
-        static Transform Part(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            Object.Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = Palette.Mat(color);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            return go.transform;
-        }
+        static string Hex(Color c) => ColorUtility.ToHtmlStringRGB(c);
 
-        /// <summary>Walk cycle scaled by speed; at rest the body breathes so nobody reads as a statue.</summary>
+        /// <summary>Raise both arms to hold the pistol (true) or let them go back to walking (false).</summary>
+        public void SetAim(bool on) => aimTarget = on ? 1f : 0f;
+
+        /// <summary>Walk cycle scaled by speed (maxSpeed is the top speed of this character); at rest the body breathes.</summary>
         public void Animate(float speed, float maxSpeed)
         {
-            if (anim != null)
-            {
-                anim.SetFloat("Speed", speed, 0.1f, Time.deltaTime);
-                return;
-            }
-            if (speed > 0.2f)
-            {
-                phase += Time.deltaTime * speed * 1.9f;
-                float swing = Mathf.Sin(phase) * Mathf.Clamp(speed / maxSpeed, 0.35f, 1f) * 42f;
-                legL.localRotation = Quaternion.Euler(swing, 0, 0);
-                legR.localRotation = Quaternion.Euler(-swing, 0, 0);
-                armL.localRotation = Quaternion.Euler(-swing, 0, 0);
-                armR.localRotation = Quaternion.Euler(swing, 0, 0);
-                torso.localPosition = new Vector3(0, 1.1f + Mathf.Abs(Mathf.Sin(phase)) * 0.04f, 0);
-            }
-            else
-            {
-                legL.localRotation = legR.localRotation = armL.localRotation = armR.localRotation = Quaternion.identity;
-                torso.localPosition = new Vector3(0, 1.1f + Mathf.Sin(Time.time * 3.8f) * 0.012f, 0);
-            }
+            float dt = Mathf.Min(Time.deltaTime, 0.1f);
+            float blend = 1f - Mathf.Exp(-14f * Mathf.Max(dt, 0.02f));   // smooth into each new pose
+            float run = Mathf.InverseLerp(0.6f * maxSpeed, maxSpeed, speed);
+            float gait = Mathf.Clamp01(speed / 0.5f);                   // 0 standing, 1 walking or running
+
+            phase += dt * speed * Mathf.Lerp(4.2f, 1.3f, run);          // radians per metre walked
+            float p = phase;
+            float amp = Mathf.Lerp(0.42f, 0.8f, run) * gait;            // thigh swing, radians
+            float knee = Mathf.Lerp(0.5f, 1.3f, run) * gait;            // knee bend during the swing
+            float thL = amp * Mathf.Sin(p), thR = -thL;
+            float kL = knee * Mathf.Max(0f, Mathf.Cos(p + 0.6f));
+            float kR = knee * Mathf.Max(0f, Mathf.Cos(p + Mathf.PI + 0.6f));
+
+            // The hips drop so that the leg reaching furthest down stays on the ground.
+            float hip = Mathf.Max(Drop(thL, kL), Drop(thR, kR)) + model.AnkleHeight;
+            float lean = 0.10f * run * gait + 0.015f * Mathf.Sin(Time.time * 2.2f + breathOffset);
+            float yaw = 6f * gait * Mathf.Sin(p);                        // hips turn with the stride, degrees
+            float elbow = 0.15f + Mathf.Lerp(0.1f, 1.1f, run) * gait;   // forearm bend, radians
+            float armSwing = 0.8f * gait;
+
+            var hips = bones[(int)HumanBuilder.Bone.Hips];
+            hips.localRotation = Quaternion.Slerp(hips.localRotation, Quaternion.Euler(0f, yaw, 0f), blend);
+            hips.localPosition = Vector3.Lerp(hips.localPosition, new Vector3(0f, hip, 0f), blend);
+            Turn(HumanBuilder.Bone.Chest, Quaternion.Euler(Deg(lean), -yaw * 0.6f, 0f), blend);
+            Turn(HumanBuilder.Bone.Head, Quaternion.Euler(-Deg(lean) * 0.6f, -yaw * 0.4f, 0f), blend);
+
+            Turn(HumanBuilder.Bone.ThighL, Quaternion.Euler(Deg(-thL), 0f, 0f), blend);
+            Turn(HumanBuilder.Bone.ThighR, Quaternion.Euler(Deg(-thR), 0f, 0f), blend);
+            Turn(HumanBuilder.Bone.ShinL, Quaternion.Euler(Deg(kL), 0f, 0f), blend);
+            Turn(HumanBuilder.Bone.ShinR, Quaternion.Euler(Deg(kR), 0f, 0f), blend);
+            // The foot keeps flat: it takes back the shin's angle.
+            Turn(HumanBuilder.Bone.FootL, Quaternion.Euler(Deg(thL - kL), 0f, 0f), blend);
+            Turn(HumanBuilder.Bone.FootR, Quaternion.Euler(Deg(thR - kR), 0f, 0f), blend);
+
+            aimAmount = Mathf.MoveTowards(aimAmount, aimTarget, Mathf.Max(dt, 0.02f) * 3f);
+            Turn(HumanBuilder.Bone.ArmUL, Quaternion.Slerp(Quaternion.Euler(Deg(armSwing * thL), 0f, 0f),
+                Quaternion.Euler(-80f, 0f, 12f), aimAmount), blend);
+            Turn(HumanBuilder.Bone.ArmUR, Quaternion.Slerp(Quaternion.Euler(Deg(armSwing * thR), 0f, 0f),
+                Quaternion.Euler(-85f, 0f, -10f), aimAmount), blend);
+            Turn(HumanBuilder.Bone.ArmFL, Quaternion.Slerp(Quaternion.Euler(-Deg(elbow), 0f, 0f),
+                Quaternion.Euler(-35f, 0f, 0f), aimAmount), blend);
+            Turn(HumanBuilder.Bone.ArmFR, Quaternion.Slerp(Quaternion.Euler(-Deg(elbow), 0f, 0f),
+                Quaternion.Euler(-8f, 0f, 0f), aimAmount), blend);
         }
+
+        /// <summary>Height of the hip above a foot whose thigh is at angle th and whose knee bends by kn.</summary>
+        float Drop(float th, float kn) => model.ThighLen * Mathf.Cos(th) + model.ShinLen * Mathf.Cos(th - kn);
+
+        void Turn(HumanBuilder.Bone bone, Quaternion target, float blend)
+        {
+            var t = bones[(int)bone];
+            t.localRotation = Quaternion.Slerp(t.localRotation, target, blend);
+        }
+
+        static float Deg(float rad) => rad * Mathf.Rad2Deg;
     }
 }

@@ -85,9 +85,9 @@ namespace BlackRussia
             }
 
             // Leaders: where to join a gang.
-            MakeLeader(0, new Vector3(-76f, 0.3f, 8f), 180f, "character-male-b");
-            MakeLeader(1, new Vector3(76f, 0.3f, -8f), 0f, "character-male-e");
-            MakeLeader(2, new Vector3(-8f, 0.3f, 76f), 90f, "character-male-g");
+            MakeLeader(0, new Vector3(-76f, 0.3f, 8f), 180f, "male-b");
+            MakeLeader(1, new Vector3(76f, 0.3f, -8f), 0f, "male-e");
+            MakeLeader(2, new Vector3(-8f, 0.3f, 76f), 90f, "male-g");
 
             nextIncome = Time.time + IncomeEvery;
             nextAi = Time.time + AiEvery;
@@ -210,7 +210,7 @@ namespace BlackRussia
             if (d.Owner < 0) return;
             // The flag is a corner post: one guard along each of the two sidewalks.
             Vector3[] offsets = { new Vector3(2.5f, 0f, 0f), new Vector3(0f, 0f, -2.5f) };
-            string[] models = { "character-male-c", "character-male-a" };
+            string[] models = { "male-c", "male-a" };
             for (int i = 0; i < 2; i++)
             {
                 var go = new GameObject("Member " + GangName[d.Owner]);

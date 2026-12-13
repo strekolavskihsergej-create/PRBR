@@ -16,6 +16,7 @@ namespace BlackRussia
         const float FireCooldown = 0.35f, AimCone = 22f, Range = 45f, RegenDelay = 6f, RegenPerSecond = 12f;
         const float PoliceRange = 30f, PoliceCooldown = 1.4f, PoliceDamage = 7f, TracerSeconds = 0.08f;
         const int StartAmmo = 24;
+        const float AimSeconds = 1.5f;   // the arms stay up this long after a shot
 
         public int Ammo { get; private set; } = StartAmmo;
         public float Health { get; private set; } = MaxHealth;
@@ -24,7 +25,7 @@ namespace BlackRussia
         TouchUi ui;
         Transform gun;
         LineRenderer tracer;
-        float nextFire, lastHit, tracerUntil;
+        float nextFire, lastHit, tracerUntil, aimUntil;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void Reset() => Instance = null;
@@ -48,11 +49,12 @@ namespace BlackRussia
 
         void BuildPistol()
         {
+            // In the right hand: hanging, the barrel points forward; raised, the arms hold it out (see Update).
             gun = new GameObject("Pistol").transform;
-            gun.SetParent(player.VisualRoot, false);
-            gun.localPosition = new Vector3(0.36f, 1.1f, 0.2f);
-            Block(gun, "Slide", new Vector3(0f, 0.02f, 0.12f), new Vector3(0.07f, 0.1f, 0.34f), Palette.Shadow);
-            Block(gun, "Grip", new Vector3(0f, -0.08f, 0.02f), new Vector3(0.06f, 0.18f, 0.08f), Palette.Shadow);
+            gun.SetParent(player.RightHand, false);
+            gun.localPosition = new Vector3(0f, -0.05f, 0.03f);
+            Block(gun, "Slide", new Vector3(0f, 0.02f, 0.1f), new Vector3(0.06f, 0.09f, 0.24f), Palette.Shadow);
+            Block(gun, "Grip", new Vector3(0f, -0.07f, 0.0f), new Vector3(0.055f, 0.16f, 0.07f), Palette.Shadow);
         }
 
         static void Block(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
@@ -78,7 +80,7 @@ namespace BlackRussia
             tracer.enabled = false;
         }
 
-        Vector3 Muzzle() => gun.TransformPoint(0f, 0.02f, 0.3f);
+        Vector3 Muzzle() => gun.TransformPoint(0f, 0.02f, 0.24f);
 
         void ShowTracer(Vector3 a, Vector3 b)
         {
@@ -102,6 +104,10 @@ namespace BlackRussia
             bool menuOpen = ui.DialogOpen || ui.MenuOpen;
             if (InputHub.TakeFire() && !menuOpen && Time.time >= nextFire) Fire();
             PoliceFire();
+
+            // Arms come up for a moment after a shot; the pistol turns with them.
+            player.Body.SetAim(Time.time < aimUntil);
+            if (gun != null) gun.localRotation = Quaternion.Slerp(Quaternion.identity, Quaternion.Euler(90f, 0f, 0f), player.Body.AimAmount);
         }
 
         void Fire()
@@ -112,6 +118,7 @@ namespace BlackRussia
             if (cam == null) return;
 
             nextFire = Time.time + FireCooldown;
+            aimUntil = Time.time + AimSeconds;
             Ammo--;
             ui.SetFire(Ammo);
 

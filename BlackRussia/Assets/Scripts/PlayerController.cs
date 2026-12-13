@@ -13,6 +13,8 @@ namespace BlackRussia
         public float RunSpeed = 8f;
         public float Speed { get; private set; }
         public Transform VisualRoot => visual;
+        public Humanoid Body => human;
+        public Transform RightHand => human.RightHand;
 
         CharacterController cc;
         Humanoid human;
@@ -31,7 +33,7 @@ namespace BlackRussia
         void Awake()
         {
             cc = GetComponent<CharacterController>();
-            human = Humanoid.Build(transform, Palette.Jacket, Palette.Shadow, Palette.Shadow, Palette.Skin, "character-worker");
+            human = Humanoid.Build(transform, Palette.Jacket, Palette.Shadow, Palette.Shadow, Palette.Skin, "worker");
             visual = human.Root;
         }
 
