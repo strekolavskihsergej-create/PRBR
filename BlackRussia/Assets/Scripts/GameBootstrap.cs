@@ -44,6 +44,7 @@ namespace BlackRussia
             gangs.Init(player, ui);
             CityMap.Create(ui, player.transform);
             new GameObject("Save").AddComponent<SaveSystem>().Init(ui);
+            DevTools.Spawn(); // счётчик FPS и консоль: только Development-сборка и редактор
             Debug.Log($"[Старт] город {cityMs} мс, весь мир {clock.ElapsedMilliseconds} мс, блоков {CityBuilder.Blocks}×{CityBuilder.Blocks}");
         }
 
