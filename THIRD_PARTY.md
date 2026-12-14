@@ -7,6 +7,7 @@
 | Downtown City MegaKit [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/Downtown/` | Модули фасадов, тротуары, разметка, три готовых здания (текстуры уменьшены) |
 | Universal Base Characters [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/` | Тела мужчины и женщины, причёски, брови, глаза (текстуры уменьшены) |
 | Universal Animation Library [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/UAL.fbx` | Анимации: ожидание, ходьба, бег, спринт, стойка и выстрел с пистолетом |
+| Cars Pack (ноябрь 2018) | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/Cars/` | Семь машин: седан, хэтчбек, внедорожник, два спорткара, такси и полицейская (только FBX) |
 
 Деревья, фонари, урны и гидранты, текстура листвы, шейдер людей (`Assets/Shaders/Person.shader`) написаны или сгенерированы нами. Сетки `Male_Body.asset` и `Female_Body.asset` — производные от тел Universal Base Characters (Quaternius, CC0): их утончает и сглаживает редакторский скрипт `PeopleTailor`, поэтому они тоже CC0. Одежду шейдер рисует по линиям кроя, а не по текстурам, отдельных файлов масок нет.
 
@@ -26,7 +27,9 @@
 
 Три набора Quaternius скачаны со страниц автора на itch.io (quaternius.itch.io) бесплатным путём «No thanks, just take me to the downloads», без оплаты. Платные «Source»-версии не покупались. В папках лежат `License.txt` из архивов (`Downtown/License.txt`, `People/License_UBC.txt`, `People/License_UAL.txt`), в них указано CC0 1.0. Использовать CC0 можно в любых проектах, в том числе коммерческих. Указывать автора не обязательно, но принято: «Quaternius (quaternius.com)».
 
-Наборы Kenney (City Kit Commercial и Suburban, Car Kit, Mini Characters) из проекта удалены: здания теперь собираются из модулей Quaternius, деревья и мелочь строятся кодом (`Props.cs`), кузова машин строятся кодом (`CarBodyBuilder.cs`), а люди стоят на телах Quaternius.
+Cars Pack скачан со страницы набора на сайте автора (quaternius.com/packs/cars.html): кнопка «Download» ведёт на общую папку Google Диска, оттуда взяты семь FBX и `License.txt` (CC0 1.0), без оплаты. `License.txt` лежит в `Cars/`. Кузова и колёса приводятся к осям игры в `CarModels.cs`, краска перекрашивается по имени материала, настройки импорта задаёт `Assets/Editor/CarImport.cs`.
+
+Наборы Kenney (City Kit Commercial и Suburban, Car Kit, Mini Characters) из проекта удалены: здания теперь собираются из модулей Quaternius, деревья и мелочь строятся кодом (`Props.cs`), машины взяты из Quaternius Cars Pack, а люди стоят на телах Quaternius.
 
 ## Как добавлять новое
 

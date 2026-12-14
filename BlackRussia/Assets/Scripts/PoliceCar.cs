@@ -20,8 +20,9 @@ namespace BlackRussia
         int px, pz;              // перекрёсток, с которого мы едем: вместе со следующим он задаёт ось дороги
         float stuck, reverseUntil, lastStuckAt;
         int stuckEvents;
-        Renderer lightA, lightB;
-        Material blueOn, blueOff, redOn, redOff;
+        Renderer bodyRenderer;
+        Material[] off, blueOn, whiteOn;     // наборы материалов кузова: всё погашено / горят синие / горят белые
+        int shown = -1;
 
         static int Idx(float v) => Mathf.Clamp(Mathf.RoundToInt(v / CityBuilder.Cell) + Nodes / 2, 0, Nodes - 1);
         static float Coord(int i) => (i - Nodes / 2) * CityBuilder.Cell;
@@ -60,31 +61,24 @@ namespace BlackRussia
             PickNext();
         }
 
+        /// <summary>
+        /// Световая балка уже есть в модели Cop: синие и белые лампы — отдельные подмеши кузова.
+        /// Мигаем, подменяя им материал (горит / погашен).
+        /// </summary>
         void BuildExtras()
         {
-            var vis = transform.Find("Visual");
-            // Синяя полоса уже в процедурном кузове (CarBodyBuilder); мигалки ставим на крышу этого кузова.
-            float roofY = CarBodyBuilder.Get("police").Box.max.y + 0.08f;
-            lightA = Block(vis, "SirenBlue", new Vector3(-0.35f, roofY, -0.15f), new Vector3(0.5f, 0.16f, 0.4f), Palette.PoliceBlue).GetComponent<Renderer>();
-            lightB = Block(vis, "SirenRed", new Vector3(0.35f, roofY, -0.15f), new Vector3(0.5f, 0.16f, 0.4f), Palette.Accent).GetComponent<Renderer>();
-            blueOn = Palette.Mat(Palette.PoliceBlue, 2.2f);
-            redOn = Palette.Mat(Palette.Accent, 2.2f);
-            blueOff = Palette.Mat(Dim(Palette.PoliceBlue));
-            redOff = Palette.Mat(Dim(Palette.Accent));
-        }
-
-        static Color Dim(Color c) => new Color(c.r * 0.4f, c.g * 0.4f, c.b * 0.4f, 1f);
-
-        static Transform Block(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = Palette.Mat(color);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            return go.transform;
+            bodyRenderer = transform.Find("Visual/Body").GetComponent<Renderer>();
+            var names = CarModels.Get("police").BodyMaterials;
+            int blue = System.Array.IndexOf(names, "BlueLights"), white = System.Array.IndexOf(names, "WhiteLights");
+            off = bodyRenderer.sharedMaterials;
+            if (blue >= 0) off[blue] = CarModels.SirenOff();
+            if (white >= 0) off[white] = CarModels.FlashOff();
+            blueOn = (Material[])off.Clone();
+            whiteOn = (Material[])off.Clone();
+            if (blue >= 0) blueOn[blue] = CarModels.SirenOn();
+            if (white >= 0) whiteOn[white] = CarModels.FlashOn();
+            bodyRenderer.sharedMaterials = off;
+            shown = 0;
         }
 
         /// <summary>Move our target one crossing closer to the destination (the hero's crossing when chasing, a random one on patrol).</summary>
@@ -193,10 +187,11 @@ namespace BlackRussia
 
         void Flash(bool on)
         {
-            if (!on) { lightA.sharedMaterial = blueOff; lightB.sharedMaterial = redOff; return; }
-            bool phase = Mathf.Repeat(Time.time * 3f, 1f) < 0.5f;
-            lightA.sharedMaterial = phase ? blueOn : blueOff;
-            lightB.sharedMaterial = phase ? redOff : redOn;
+            // Синие и белые лампы горят по очереди; без погони погашены.
+            int state = !on ? 0 : Mathf.Repeat(Time.time * 3f, 1f) < 0.5f ? 1 : 2;
+            if (state == shown) return;
+            shown = state;
+            bodyRenderer.sharedMaterials = state == 0 ? off : state == 1 ? blueOn : whiteOn;
         }
 
         void OnCollisionEnter(Collision c)

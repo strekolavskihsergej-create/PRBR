@@ -6,7 +6,7 @@ namespace BlackRussia
     /// A car on Unity's WheelColliders: a spring and damper per wheel, tyre friction curves, rear-wheel drive with
     /// torque that fades with speed, front-wheel steering with less lock at speed, and anti-roll bars.
     /// About 1400 kg with a low centre of gravity: the body rolls and dives like a sedan, and the tyres slide past grip.
-    /// The body and wheels are procedural (CarBodyBuilder): the wheel centres and radius come from the same numbers as the mesh.
+    /// The body and wheels are Quaternius models (CarModels): the wheel centres and radius come from the same numbers as the mesh.
     /// Input: InputHub while a driver is inside, otherwise AiInput when UseAi.
     /// x = steer (-1..1, positive is right); y = throttle (positive is forward, negative brakes or reverses).
     /// </summary>
@@ -37,8 +37,8 @@ namespace BlackRussia
         public float SpeedLimit = 26f;
         public float ForwardSpeed { get; private set; }
 
-        /// <summary>Стили процедурных кузовов (CarBodyBuilder) для гражданских машин.</summary>
-        public static readonly string[] CivilianModels = { "sedan", "hatchback", "suv", "van", "taxi" };
+        /// <summary>Модели гражданских машин (CarModels); повтор в списке — чаще встречается на улицах.</summary>
+        public static readonly string[] CivilianModels = { "sedan", "sedan", "hatchback", "hatchback", "suv", "coupe", "sport", "taxi" };
 
         public static readonly System.Collections.Generic.List<VehicleController> All = new System.Collections.Generic.List<VehicleController>();
 
@@ -63,7 +63,12 @@ namespace BlackRussia
             var v = root.AddComponent<VehicleController>();
             if (model == "taxi") paint = Palette.CarYellow;
             v.BuildBodyVisual(model ?? "sedan", paint);
-            root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            // Поворот надо отдать и самому телу: иначе физика с интерполяцией откатывает машину к нулевому курсу.
+            var heading = Quaternion.Euler(0f, yaw, 0f);
+            root.transform.rotation = heading;
+            body.rotation = heading;
+            body.position = root.transform.position;
+            Physics.SyncTransforms();
             return v;
         }
 
@@ -75,17 +80,17 @@ namespace BlackRussia
         void OnEnable() => All.Add(this);
         void OnDisable() => All.Remove(this);
 
-        /// <summary>Procedural body and four wheels (CarBodyBuilder). The wheels and the chassis use the same sizes as the mesh.</summary>
+        /// <summary>Body and four wheels from the Quaternius models (CarModels). The wheels and the chassis use the same sizes as the mesh.</summary>
         void BuildBodyVisual(string style, Color paint)
         {
-            var model = CarBodyBuilder.Get(style);
+            var model = CarModels.Get(style);
             var vis = new GameObject("Visual").transform;
             vis.SetParent(transform, false);
 
             var body = new GameObject("Body");
             body.transform.SetParent(vis, false);
             body.AddComponent<MeshFilter>().sharedMesh = model.Body;
-            body.AddComponent<MeshRenderer>().sharedMaterials = CarBodyBuilder.Materials(model.BodyParts, paint);
+            body.AddComponent<MeshRenderer>().sharedMaterials = CarModels.Materials(model.BodyMaterials, paint, model.Livery, false);
 
             for (int i = 0; i < 4; i++)
             {
@@ -95,8 +100,8 @@ namespace BlackRussia
                 pivot.localPosition = model.WheelCentres[i];
                 var wheel = new GameObject("Wheel");
                 wheel.transform.SetParent(pivot, false);
-                wheel.AddComponent<MeshFilter>().sharedMesh = model.Wheel;
-                wheel.AddComponent<MeshRenderer>().sharedMaterials = CarBodyBuilder.Materials(model.WheelParts, paint);
+                wheel.AddComponent<MeshFilter>().sharedMesh = model.Wheels[i];
+                wheel.AddComponent<MeshRenderer>().sharedMaterials = CarModels.Materials(model.WheelMaterials, paint, false, true);
                 steerPivots[i] = pivot;
                 spinNodes[i] = wheel.transform;
             }
