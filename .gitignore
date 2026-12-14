@@ -1,47 +1,91 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+# Unity (project in BlackRussia/)
+BlackRussia/[Ll]ibrary/
+BlackRussia/[Tt]emp/
+BlackRussia/[Oo]bj/
+BlackRussia/[Bb]uild/
+BlackRussia/[Bb]uilds/
+BlackRussia/[Ll]ogs/
+BlackRussia/[Uu]ser[Ss]ettings/
+BlackRussia/[Mm]emoryCaptures/
+BlackRussia/[Rr]ecordings/
+BlackRussia/.vs/
+BlackRussia/.idea/
+BlackRussia/*.csproj
+BlackRussia/*.sln
+BlackRussia/*.suo
+BlackRussia/*.user
+BlackRussia/*.pdb
+BlackRussia/*.mdb
+BlackRussia/*.apk
+BlackRussia/*.aab
+BlackRussia/*.unitypackage
+BlackRussia/sysinfo.txt
 
-# dependencies
-node_modules/
-
-# Expo
-.expo/
-dist/
-web-build/
-expo-env.d.ts
-
-# Native
-.kotlin/
-*.orig.*
+# Secrets / local
+.env
+.env.*
+*.keystore
 *.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
+BlackRussia/Screenshots/
 
-# Metro
-.metro-health-check*
+# Сборки
+BlackRussia/Builds/
+BlackRussia/.utmp/
 
-# debug
-npm-debug.*
-yarn-debug.*
-yarn-error.*
-
-# macOS
-.DS_Store
-*.pem
-
-# local env files
-.env*.local
-server/.env
-
-# typescript
-*.tsbuildinfo
-
-example
-
-# generated native folders
-/ios
-/android
-
-# local android build toolchain
-/.toolchain
+# Дополнено по шаблону github/gitignore Unity.gitignore (CC0), пути привязаны к BlackRussia/
+BlackRussia/**/*.log
+BlackRussia/**/*.tmp
+BlackRussia/**/*.unityproj
+BlackRussia/**/*.slnx
+BlackRussia/**/*.userprefs
+BlackRussia/**/*.pidb
+BlackRussia/**/*.booproj
+BlackRussia/**/*.svd
+BlackRussia/**/*.opendb
+BlackRussia/**/*.VC.db
+BlackRussia/.vsconfig
+BlackRussia/.gradle/
+BlackRussia/.consulo/
+BlackRussia/ExportedObj/
+BlackRussia/*.pidb.meta
+BlackRussia/*.pdb.meta
+BlackRussia/*.mdb.meta
+BlackRussia/mono_crash.*
+BlackRussia/.dirstamp
+BlackRussia/tmpinst-dir.stamp
+BlackRussia/*.obb
+BlackRussia/*.unitypackage.meta
+BlackRussia/crashlytics-build.properties
+BlackRussia/*_BackUpThisFolder_ButDontShipItWithYourGame/
+BlackRussia/*_BurstDebugInformation_DoNotShip/
+BlackRussia/Assets/Plugins/Editor/JetBrains*
+BlackRussia/**/*.DotSettings.user
+BlackRussia/Assets/**/*.blend1
+BlackRussia/Assets/**/*.blend1.meta
+BlackRussia/Assets/_Recovery/
+BlackRussia/Assets/_Recovery.meta
+BlackRussia/Assets/AddressableAssetsData/*/addressables_content_state.bin
+BlackRussia/Assets/AddressableAssetsData/*/addressables_content_state.bin.meta
+BlackRussia/Assets/AddressableAssetsData/link.xml
+BlackRussia/Assets/AddressableAssetsData/link.xml.meta
+BlackRussia/Assets/Addressables_Temp/
+BlackRussia/Assets/Addressables_Temp.meta
+BlackRussia/Assets/StreamingAssets/aa/
+BlackRussia/Assets/StreamingAssets/aa.meta
+BlackRussia/ServerData/
+BlackRussia/Assets/GeneratedLocalRepo/
+BlackRussia/Assets/GeneratedLocalRepo.meta
+BlackRussia/Assets/Plugins/Android/**/*.gradle.backup*
+BlackRussia/Assets/Plugins/Android/**/local.properties
+BlackRussia/Assets/Resources/PerformanceTestRunInfo.json
+BlackRussia/Assets/Resources/PerformanceTestRunInfo.json.meta
+BlackRussia/Assets/Resources/PerformanceTestRunSettings.json
+BlackRussia/Assets/Resources/PerformanceTestRunSettings.json.meta
+BlackRussia/Assets/InitTestScene*.unity
+BlackRussia/Assets/InitTestScene*.unity.meta
+BlackRussia/Assets/Unity.VisualScripting.Generated/VisualScripting.Core/Property Providers/
+BlackRussia/Assets/Unity.VisualScripting.Generated/VisualScripting.Core/Property Providers.meta
+BlackRussia/Assets/Unity.VisualScripting.Generated/VisualScripting.Flow/UnitOptions.db
+BlackRussia/Assets/Unity.VisualScripting.Generated/VisualScripting.Flow/UnitOptions.db.meta
+BlackRussia/UIElementsSchema/
+BlackRussia/Assets/[Ss]ceneDependencyCache*
