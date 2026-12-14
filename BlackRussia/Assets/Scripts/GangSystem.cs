@@ -4,7 +4,7 @@ using UnityEngine;
 namespace BlackRussia
 {
     /// <summary>
-    /// Gangs and turf (idea from the np-gangmap territory map and the gang factions of SP-RP). The city is nine districts,
+    /// Gangs and turf (idea from the np-gangmap territory map and the gang factions of SP-RP). The city is 5×5 districts,
     /// each held by one of three gangs or by nobody. Join a gang at its leader, then capture districts by holding the flag:
     /// defenders chase the hero, the police take notice. Owned districts pay into the bank account; rival gangs keep
     /// grabbing neighbouring districts on their own, so the map keeps moving.
@@ -15,19 +15,37 @@ namespace BlackRussia
         public static bool Busy => Instance != null && Instance.capturing != null;
 
         public static readonly string[] GangName = { "Грув-стрит", "Баллас", "Вагос" };
-        public static readonly string[] DistrictName = { "Юго-Запад", "Юг", "Юго-Восток", "Запад", "Центр", "Восток", "Северо-Запад", "Север", "Северо-Восток" };
-        static readonly int[] StartOwner = { 0, -1, 1, 0, -1, 1, 2, 2, 2 };
+        // Ряды с юга на север, внутри ряда с запада на восток: индекс = (ряд + 2) · 5 + (столбец + 2).
+        public static readonly string[] DistrictName =
+        {
+            "Порт", "Верфи", "Южный рынок", "Депо", "Промзона",
+            "Рыбацкий", "Слобода", "Вокзал", "Заводской", "Гаражи",
+            "Западные дворы", "Парковый", "Центр", "Университет", "Восточные дворы",
+            "Дачи", "Спальный", "Бульвар", "Деловой", "Новостройки",
+            "Лесной", "Набережная", "Холмы", "Северный", "Высотки",
+        };
+        // Запад — «Грув-стрит», восток — «Баллас», север — «Вагос»; центр и юг ничьи.
+        static readonly int[] StartOwner =
+        {
+            -1, -1, -1, -1, -1,
+             0, -1, -1, -1,  1,
+             0,  0, -1,  1,  1,
+             0,  2,  2,  2,  1,
+             0,  2,  2,  2,  1,
+        };
 
-        public const int Gangs = 3, Districts = 9;
+        public const int Side = 5, Gangs = 3, Districts = Side * Side;
         const string GangKey = "br.gang", TurfKey = "br.turf";
-        const float IncomeEvery = 60f, IncomePerDistrict = 60f, AiEvery = 150f;
+        const float IncomeEvery = 60f, IncomePerDistrict = 60f, AiEvery = 100f;
+        // Охранники живут только рядом с героем: на 25 районов людей не напасёшься. Строим ближе BuildRange, убираем дальше KeepRange.
+        const float BuildRange = 95f, KeepRange = 130f;
         // Defenders wait this long after the capture starts (time to shoot them where they stand), then run at the hero.
         // They are slower than a running hero; two pistol hits keep one down for DownSeconds.
         const float GraceSeconds = 5f, DefenderSpeed = 2.8f, DownSeconds = 10f;
 
         public class District
         {
-            public int Index, Col, Row; // Col/Row in -1..1
+            public int Index, Col, Row; // Col/Row in -2..2
             public int Owner = -1;
             public Vector3 Flag;
             public Place FlagPlace;
@@ -73,7 +91,7 @@ namespace BlackRussia
         PlayerController player;
         TouchUi ui;
         District capturing;
-        float progress, duration, nextIncome, nextAi;
+        float progress, duration, nextIncome, nextAi, nextMembers;
         Transform membersRoot;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -100,7 +118,7 @@ namespace BlackRussia
             string saved = PlayerPrefs.GetString(TurfKey, "");
             for (int i = 0; i < Districts; i++)
             {
-                var d = new District { Index = i, Col = i % 3 - 1, Row = i / 3 - 1 };
+                var d = new District { Index = i, Col = i % Side - Side / 2, Row = i / Side - Side / 2 };
                 d.Owner = StartOwner[i];
                 if (saved.Length == Districts && saved[i] >= '0' && saved[i] <= '2') d.Owner = saved[i] - '0';
                 else if (saved.Length == Districts && saved[i] == 'n') d.Owner = -1;
@@ -236,11 +254,27 @@ namespace BlackRussia
             Save();
         }
 
-        void RebuildMembers(District d)
+        void ClearMembers(District d)
         {
             foreach (var m in d.Members) if (m.Root != null) Destroy(m.Root.gameObject);
             d.Members.Clear();
-            if (d.Owner < 0) return;
+        }
+
+        /// <summary>Нужны ли району живые охранники: хозяин есть, герой рядом (или идёт захват).</summary>
+        bool WantMembers(District d)
+        {
+            if (d.Owner < 0) return false;
+            if (d == capturing || player == null) return true;
+            var p = player.transform.position;
+            float dx = p.x - d.Flag.x, dz = p.z - d.Flag.z;
+            float r = d.Members.Count > 0 ? KeepRange : BuildRange;
+            return dx * dx + dz * dz < r * r;
+        }
+
+        void RebuildMembers(District d)
+        {
+            ClearMembers(d);
+            if (!WantMembers(d)) return;
             // The flag is a corner post: one guard along each of the two sidewalks.
             Vector3[] offsets = { new Vector3(2.5f, 0f, 0f), new Vector3(0f, 0f, -2.5f) };
             string[] models = { "male-c", "male-a" };
@@ -302,6 +336,18 @@ namespace BlackRussia
                 d.FlagPlace.Prompt = MyGang < 0 ? "Осмотреть" : d.Owner == MyGang ? "Район банды" : "Захватить";
 
             if (capturing != null) UpdateCapture();
+
+            // Охранники появляются, когда герой подходит к району, и исчезают, когда он уехал далеко.
+            if (Time.time >= nextMembers)
+            {
+                nextMembers = Time.time + 0.3f;
+                foreach (var d in Turf)
+                {
+                    bool want = WantMembers(d), has = d.Members.Count > 0;
+                    if (want && !has) { RebuildMembers(d); break; } // по району за проход: постройка человека не бесплатна
+                    if (!want && has) ClearMembers(d);
+                }
+            }
 
             if (Time.time >= nextIncome)
             {

@@ -81,6 +81,39 @@ namespace BlackRussia
             runUntil = downUntil + 5f;
         }
 
+        // Дальше этого расстояния от героя прохожий пересаживается на тротуар у героя, но не ближе RecycleMin (людей дальше 48 м не рисуют).
+        const float RecycleFar = 130f, RecycleMin = 62f, RecycleMax = 118f;
+        float recycleAt;
+
+        static int Nearest(float[] lines, float v)
+        {
+            int best = 0;
+            for (int i = 1; i < lines.Length; i++) if (Mathf.Abs(lines[i] - v) < Mathf.Abs(lines[best] - v)) best = i;
+            return best;
+        }
+
+        void Relocate()
+        {
+            recycleAt = Time.time + 1f;
+            if (watcher == null) return;
+            var wp = watcher.position;
+            int ix = Nearest(xs, wp.x), iz = Nearest(zs, wp.z);
+            for (int tries = 0; tries < 14; tries++)
+            {
+                int nx = Mathf.Clamp(ix + Random.Range(-8, 9), 0, xs.Length - 1);
+                int nz = Mathf.Clamp(iz + Random.Range(-8, 9), 0, zs.Length - 1);
+                float dx = xs[nx] - wp.x, dz = zs[nz] - wp.z;
+                float d = Mathf.Sqrt(dx * dx + dz * dz);
+                if (d < RecycleMin || d > RecycleMax) continue;
+                fx = tx = nx; fz = tz = nz;
+                pause = 0f;
+                speed = walkSpeed;
+                transform.position = new Vector3(xs[nx], KerbHeight, zs[nz]);
+                Arrive();
+                return;
+            }
+        }
+
         static bool OnRoad(Vector3 p)
         {
             float rx = Mathf.Abs(p.x - Mathf.Round(p.x / CityBuilder.Cell) * CityBuilder.Cell);
@@ -116,6 +149,8 @@ namespace BlackRussia
             if (Hp <= 0) Hp = 2; // a dead passer-by is back on their feet, fresh
             CheckHit();
             float far2 = watcher == null ? 0f : (watcher.position - transform.position).sqrMagnitude;
+            // Город большой, а людей мало: ушедшего далеко прохожего переносим на тротуар поблизости от героя (за пределом видимости).
+            if (far2 > RecycleFar * RecycleFar && Time.time >= recycleAt) { Relocate(); return; }
             bool near = watcher == null || far2 < 48f * 48f;
             // Дальше 48 м человека не рисуем вовсе: на теле 12 тысяч треугольников.
             if (human.Root.gameObject.activeSelf != near) human.Root.gameObject.SetActive(near);

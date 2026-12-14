@@ -30,7 +30,7 @@ namespace BlackRussia
         public static GameObject Prefab(bool female) => Resources.Load<GameObject>("People/UBC_" + (female ? "Female" : "Male"));
 
         public static readonly string[] MaleHair = { "Hair_Buzzed", "Hair_SimpleParted", "Hair_SimpleParted+Hair_Beard", "Hair_Buzzed+Hair_Beard", "Hair_SimpleParted" };
-        public static readonly string[] FemaleHair = { "Hair_Buns", "Hair_Long", "Hair_SimpleParted", "Hair_Long", "Hair_Buns", "Hair_Buzzed" };
+        public static readonly string[] FemaleHair = { "Hair_Buns", "Hair_Long", "Hair_SimpleParted", "Hair_Long", "Hair_Buns", "Hair_BuzzedFemale" };
 
         static Material Lit(string key, Texture2D baseMap, Texture2D normal, Color tint, float smooth, float bump)
         {

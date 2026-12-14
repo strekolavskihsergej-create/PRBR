@@ -5,13 +5,14 @@ using UnityEngine.UI;
 namespace BlackRussia
 {
     /// <summary>
-    /// The city map overlay (idea from np-gangmap, a gang turf map): nine districts coloured by the gang that holds them,
+    /// The city map overlay (idea from np-gangmap, a gang turf map): 5×5 districts coloured by the gang that holds them,
     /// service points (job centre, ATM, shop, gang leader, flag) as lettered markers, and the hero as a red dot.
     /// Opens from the "Карта" button in the top-right corner.
     /// </summary>
     public class CityMap : MonoBehaviour
     {
-        const float Cell = 230f, World = 252f; // three 84 m districts per side
+        const int Side = GangSystem.Side;
+        const float Cell = 148f, World = CityBuilder.Blocks * CityBuilder.Cell; // five 84 m districts per side
         GameObject panel;
         Image[] cells;
         Text[] cellText;
@@ -49,13 +50,13 @@ namespace BlackRussia
             mapArea.SetParent(rt, false);
             mapArea.anchorMin = mapArea.anchorMax = mapArea.pivot = new Vector2(0f, 0.5f);
             mapArea.anchoredPosition = new Vector2(120f, -30f);
-            mapArea.sizeDelta = new Vector2(Cell * 3f, Cell * 3f);
+            mapArea.sizeDelta = new Vector2(Cell * Side, Cell * Side);
 
-            cells = new Image[9];
-            cellText = new Text[9];
-            for (int i = 0; i < 9; i++)
+            cells = new Image[GangSystem.Districts];
+            cellText = new Text[GangSystem.Districts];
+            for (int i = 0; i < GangSystem.Districts; i++)
             {
-                int col = i % 3, row = i / 3;
+                int col = i % Side, row = i / Side;
                 var c = new GameObject("District" + i, typeof(RectTransform), typeof(Image));
                 var cr = (RectTransform)c.transform;
                 cr.SetParent(mapArea, false);
@@ -64,11 +65,17 @@ namespace BlackRussia
                 cr.sizeDelta = new Vector2(Cell - 6f, Cell - 6f);
                 cells[i] = c.GetComponent<Image>();
                 cells[i].raycastTarget = false;
-                cellText[i] = TouchUi.Label(cr, "Name", new Vector2(0.5f, 1f), new Vector2(0f, -10f), 28, TextAnchor.UpperCenter, Color.white);
-                ((RectTransform)cellText[i].transform).sizeDelta = new Vector2(Cell - 20f, 80f);
+                cellText[i] = TouchUi.Label(cr, "Name", new Vector2(0.5f, 1f), new Vector2(0f, -6f), 22, TextAnchor.UpperCenter, Color.white);
+                ((RectTransform)cellText[i].transform).sizeDelta = new Vector2(Cell - 10f, 70f);
+                // Названия длинные, клетки маленькие: текст сам ужимается, а не вылезает за край.
+                cellText[i].resizeTextForBestFit = true;
+                cellText[i].resizeTextMinSize = 12;
+                cellText[i].resizeTextMaxSize = 22;
+                cellText[i].horizontalOverflow = HorizontalWrapMode.Wrap;
+                cellText[i].verticalOverflow = VerticalWrapMode.Truncate;
             }
 
-            legend = TouchUi.Label(rt, "Legend", new Vector2(0f, 0.5f), new Vector2(Cell * 3f + 200f, 100f), 34, TextAnchor.UpperLeft, Color.white);
+            legend = TouchUi.Label(rt, "Legend", new Vector2(0f, 0.5f), new Vector2(Cell * Side + 200f, 100f), 34, TextAnchor.UpperLeft, Color.white);
             ((RectTransform)legend.transform).sizeDelta = new Vector2(900f, 560f);
             legend.verticalOverflow = VerticalWrapMode.Overflow;
 
@@ -80,7 +87,7 @@ namespace BlackRussia
             playerDot.SetParent(mapArea, false);
             playerDot.anchorMin = playerDot.anchorMax = new Vector2(0f, 0f);
             playerDot.pivot = new Vector2(0.5f, 0.5f);
-            playerDot.sizeDelta = new Vector2(30f, 30f);
+            playerDot.sizeDelta = new Vector2(26f, 26f);
             playerDot.localRotation = Quaternion.Euler(0f, 0f, 45f);
             var img = dot.GetComponent<Image>();
             img.color = Palette.Accent;
@@ -91,7 +98,7 @@ namespace BlackRussia
             playerDot.SetAsLastSibling();
         }
 
-        Vector2 ToMap(Vector3 w) => new Vector2((w.x + World * 0.5f) / World * Cell * 3f, (w.z + World * 0.5f) / World * Cell * 3f);
+        Vector2 ToMap(Vector3 w) => new Vector2((w.x + World * 0.5f) / World * Cell * Side, (w.z + World * 0.5f) / World * Cell * Side);
 
         void AddMarkers()
         {
@@ -103,12 +110,12 @@ namespace BlackRussia
                 mr.SetParent(mapArea, false);
                 mr.anchorMin = mr.anchorMax = mr.pivot = new Vector2(0f, 0f);
                 mr.anchoredPosition = ToMap(p.transform.position);
-                mr.sizeDelta = new Vector2(38f, 38f);
+                mr.sizeDelta = new Vector2(30f, 30f);
                 var img = m.GetComponent<Image>();
                 img.color = Palette.Shadow;
                 img.raycastTarget = false;
-                var t = TouchUi.Label(mr, "Tag", new Vector2(0.5f, 0.5f), Vector2.zero, 30, TextAnchor.MiddleCenter, Color.white);
-                ((RectTransform)t.transform).sizeDelta = new Vector2(38f, 38f);
+                var t = TouchUi.Label(mr, "Tag", new Vector2(0.5f, 0.5f), Vector2.zero, 24, TextAnchor.MiddleCenter, Color.white);
+                ((RectTransform)t.transform).sizeDelta = new Vector2(30f, 30f);
                 t.text = p.MapTag;
             }
         }
@@ -133,7 +140,7 @@ namespace BlackRussia
         {
             var gs = GangSystem.Instance;
             if (gs == null) return;
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < GangSystem.Districts; i++)
             {
                 var d = gs.Turf[i];
                 var col = GangSystem.ColorOf(d.Owner);

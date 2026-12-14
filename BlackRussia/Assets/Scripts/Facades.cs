@@ -95,6 +95,11 @@ namespace BlackRussia
                 {
                     var mesh = new Mesh { name = name + "_" + kv.Key.name, indexFormat = IndexFormat.UInt32 };
                     mesh.CombineMeshes(kv.Value.ToArray(), true, true);
+                    // URP/Lit не читает цвет вершин и вторую развёртку (света запечённого нет), а тангенты нужны только при карте нормалей:
+                    // это 12–28 байт из 60 на каждой вершине, а в городе миллионы вершин.
+                    mesh.colors32 = null;
+                    mesh.uv2 = null;
+                    if (!kv.Key.IsKeywordEnabled("_NORMALMAP")) mesh.tangents = null;
                     mesh.RecalculateBounds();
                     mesh.UploadMeshData(!keepReadable);
                     var go = new GameObject(kv.Key.name);

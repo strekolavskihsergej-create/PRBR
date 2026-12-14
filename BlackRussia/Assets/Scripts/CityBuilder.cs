@@ -5,17 +5,42 @@ namespace BlackRussia
 {
     /// <summary>
     /// Строит город при старте: сетка кварталов, дороги с разметкой, тротуары и здания из модулей Downtown City MegaKit
-    /// (Quaternius, CC0). Дорога лежит на y = 0, тротуар на 0,2 м выше. Геометрия сетки (Blocks, Cell, Crossings)
-    /// остаётся прежней: на неё опираются машины, пешеходы, полиция и банды.
+    /// (Quaternius, CC0). Дорога лежит на y = 0, тротуар на 0,2 м выше. Сетка 10×10 кварталов (420 м) делится на три зоны:
+    /// центр (башни и особые здания), середина (смесь) и окраина (низкие дома и парки). Геометрия сетки (Blocks, Cell, Crossings)
+    /// — общий язык для машин, пешеходов, полиции и банд: все они считают позиции от неё.
     /// </summary>
     public static class CityBuilder
     {
-        public const int Blocks = 6;
+        public const int Blocks = 10;
         public const float BlockSize = 30f;
         public const float RoadWidth = 12f;
         public const float Cell = BlockSize + RoadWidth;
+        /// <summary>Половина стороны застроенной части города (до внешнего края крайних кварталов).</summary>
+        public const float Half = Blocks * Cell * 0.5f;
+        /// <summary>Перекрёстков в ряду: дороги идут между кварталами.</summary>
+        public const int Nodes = Blocks - 1;
         const float Walk = 3f;      // ширина тротуара
         const float Curb = 0.2f;    // высота бордюра над дорогой
+        /// <summary>Склеивать ли весь город в статические пакеты: это дублирует каждый меш в памяти, а кварталы и так склеены по материалам.</summary>
+        static readonly bool BatchStatics = false;
+
+        /// <summary>Слои для отсечения по расстоянию: деревья и мелочь исчезают дальше PropsRange, тротуары и разметка дальше DetailRange.
+        /// Настройка расстояний лежит на камере (<see cref="ApplyCullDistances"/>).</summary>
+        public const int PropsLayer = 8, DetailLayer = 9;
+        public const float PropsRange = 105f, DetailRange = 165f;
+
+        public static void ApplyCullDistances(Camera cam)
+        {
+            var d = new float[32];
+            d[PropsLayer] = PropsRange;
+            d[DetailLayer] = DetailRange;
+            cam.layerCullDistances = d;
+        }
+
+        static void SetLayer(GameObject go, int layer)
+        {
+            foreach (var t in go.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
+        }
 
         /// <summary>World positions of all road crossings (the places jobs happen).</summary>
         public static readonly List<Vector3> Crossings = new List<Vector3>();
@@ -71,7 +96,7 @@ namespace BlackRussia
                 box.size = alongX ? new Vector3(extent, 6f, 2f) : new Vector3(2f, 6f, extent);
             }
 
-            StaticBatchingUtility.Combine(root.gameObject);
+            if (BatchStatics) StaticBatchingUtility.Combine(root.gameObject);
             return root;
         }
 
@@ -84,7 +109,9 @@ namespace BlackRussia
             props = new Facades.Acc();
             BuildBlockInner(c, rng);
             Street(c, rng);
-            props.Finish("Props").transform.SetParent(root, false);
+            var propsGo = props.Finish("Props", BatchStatics);
+            SetLayer(propsGo, PropsLayer);
+            propsGo.transform.SetParent(root, false);
         }
 
         /// <summary>Фонари, урны и гидранты на тротуарах квартала.</summary>
@@ -109,58 +136,96 @@ namespace BlackRussia
             }
         }
 
+        // ---------- зоны города ----------
+
+        /// <summary>Центр: высокие башни и узнаваемые здания; середина: смесь; окраина: низкая застройка и парки.</summary>
+        enum Zone { Core, Mid, Outer }
+
+        /// <summary>Как застраивается каждая зона: границы видов квартала (парк, двор, два дома, башня, остальное — особое здание),
+        /// этажность и вкус к фасадам (кирпич, светлая штукатурка, камень, стекло).</summary>
+        class ZoneRule
+        {
+            public double[] Cuts;
+            public int[] CourtFloors, LongFloors, TowerFloors;
+            public double[] Styles;         // накопленные доли Brick, Pale, Stone; остальное Modern
+            public string[] Heroes;
+        }
+
+        static readonly ZoneRule[] Rules =
+        {
+            // Core: башни по 8–12 этажей, дворы повыше, особых зданий много, парков почти нет.
+            new ZoneRule { Cuts = new[] { 0.04, 0.14, 0.30, 0.68 }, CourtFloors = new[] { 4, 5, 6 }, LongFloors = new[] { 4, 5, 6 },
+                TowerFloors = new[] { 8, 10, 12 }, Styles = new[] { 0.15, 0.35, 0.70 },
+                Heroes = new[] { "Building_Large_2", "Building_Medium_2_001", "Building_Large_2" } },
+            // Mid: прежняя смесь.
+            new ZoneRule { Cuts = new[] { 0.12, 0.36, 0.60, 0.82 }, CourtFloors = new[] { 3, 4, 5 }, LongFloors = new[] { 3, 4, 5 },
+                TowerFloors = new[] { 5, 6, 8 }, Styles = new[] { 0.40, 0.65, 0.85 },
+                Heroes = new[] { "Building_Large_2", "Building_Medium_2_001", "Building_Small_1" } },
+            // Outer: дворы и длинные дома в 2–4 этажа, много парков, из особых зданий только небольшие.
+            new ZoneRule { Cuts = new[] { 0.22, 0.50, 0.75, 0.85 }, CourtFloors = new[] { 2, 3, 4 }, LongFloors = new[] { 2, 3, 4 },
+                TowerFloors = new[] { 4, 5, 6 }, Styles = new[] { 0.50, 0.90, 0.97 },
+                Heroes = new[] { "Building_Small_1", "Building_Medium_2_001" } },
+        };
+
+        /// <summary>Зона квартала по удалённости его центра от середины города (в кварталах, считая по большей из осей).</summary>
+        static Zone ZoneOf(Vector3 c)
+        {
+            float r = Mathf.Max(Mathf.Abs(c.x), Mathf.Abs(c.z)) / Cell;
+            return r < 2f ? Zone.Core : r < 4f ? Zone.Mid : Zone.Outer;
+        }
+
         static void BuildBlockInner(Vector3 c, System.Random rng)
         {
             Sidewalk(c);
             float inner = BlockSize - Walk * 2f;
             // Подложка квартала: коллайдер на уровне тротуара и бетонное покрытие внутри.
             Collider(root, "Lot", c + new Vector3(0, Curb * 0.5f, 0), new Vector3(BlockSize, Curb, BlockSize));
+            var rule = Rules[(int)ZoneOf(c)];
             double kind = rng.NextDouble();
             var lot = c + new Vector3(0, Curb, 0);
 
-            if (kind < 0.12) { Park(lot, inner, rng); StreetTrees(c, rng); return; }
+            if (kind < rule.Cuts[0]) { Park(lot, inner, rng); StreetTrees(c, rng); return; }
             Slab(root, "Pave", c + new Vector3(0, Curb + 0.01f, 0), inner, inner, Facades.Mat("MI_Concrete"), 4f);
-            if (kind < 0.36)
+            if (kind < rule.Cuts[1])
             {
                 // Четыре дома по углам двора, фасады наружу.
                 for (int sx = -1; sx <= 1; sx += 2)
                     for (int sz = -1; sz <= 1; sz += 2)
                     {
-                        var style = PickStyle(rng);
-                        int floors = new[] { 3, 4, 5 }[rng.Next(3)];
+                        var style = PickStyle(rng, rule);
+                        int floors = rule.CourtFloors[rng.Next(rule.CourtFloors.Length)];
                         Place(5, 5, floors, style, lot + new Vector3(sx * 6f, 0, sz * 6f), sz > 0 ? 0f : 180f);
                     }
             }
-            else if (kind < 0.60)
+            else if (kind < rule.Cuts[2])
             {
                 // Два длинных дома вдоль северной и южной улиц.
                 for (int sz = -1; sz <= 1; sz += 2)
                 {
-                    var style = PickStyle(rng);
-                    int floors = new[] { 3, 4, 5 }[rng.Next(3)];
+                    var style = PickStyle(rng, rule);
+                    int floors = rule.LongFloors[rng.Next(rule.LongFloors.Length)];
                     Place(11, 5, floors, style, lot + new Vector3(0, 0, sz * 7f), sz > 0 ? 0f : 180f);
                 }
             }
-            else if (kind < 0.82)
+            else if (kind < rule.Cuts[3])
             {
                 // Башня посередине.
-                int floors = new[] { 5, 6, 8 }[rng.Next(3)];
-                Place(9, 9, floors, PickStyle(rng), lot, rng.Next(4) * 90f);
+                int floors = rule.TowerFloors[rng.Next(rule.TowerFloors.Length)];
+                Place(9, 9, floors, PickStyle(rng, rule), lot, rng.Next(4) * 90f);
             }
             else
             {
-                string[] heroes = { "Building_Large_2", "Building_Medium_2_001", "Building_Small_1" };
-                PlaceHero(heroes[rng.Next(heroes.Length)], lot, rng.Next(2) * 180f);
+                PlaceHero(rule.Heroes[rng.Next(rule.Heroes.Length)], lot, rng.Next(2) * 180f);
             }
             StreetTrees(c, rng);
         }
 
-        static Facades.Style PickStyle(System.Random rng)
+        static Facades.Style PickStyle(System.Random rng, ZoneRule rule)
         {
             double r = rng.NextDouble();
-            if (r < 0.40) return Facades.Style.Brick;
-            if (r < 0.65) return Facades.Style.Pale;
-            if (r < 0.85) return Facades.Style.Stone;
+            if (r < rule.Styles[0]) return Facades.Style.Brick;
+            if (r < rule.Styles[1]) return Facades.Style.Pale;
+            if (r < rule.Styles[2]) return Facades.Style.Stone;
             return Facades.Style.Modern;
         }
 
@@ -180,14 +245,21 @@ namespace BlackRussia
             }
             else low = archetypes[key + "_low"];
             float w = nx * Facades.Cell, d = nz * Facades.Cell, h = floors * Facades.FloorH + 0.4f;
-            var go = WithLod(tpl, low, pos, Quaternion.Euler(0f, yaw, 0f), h);
+            var go = WithLod(tpl, low, pos, Quaternion.Euler(0f, yaw, 0f), NearLod);
             var box = go.AddComponent<BoxCollider>();
             box.center = new Vector3(0f, h * 0.5f, 0f);
             box.size = new Vector3(w, h, d);
         }
 
-        /// <summary>Здание из двух версий: подробной вблизи и лёгкой издалека (переход примерно на 45 м).</summary>
-        static GameObject WithLod(GameObject near, GameObject far, Vector3 pos, Quaternion rot, float height)
+        /// <summary>Расстояние, с которого вместо подробной версии здания рисуется лёгкая (плоские окна), в метрах.</summary>
+        const float NearLod = 36f, HeroNearLod = 48f;
+
+        /// <summary>
+        /// Здание из двух версий: подробной вблизи и лёгкой издалека. Расстояние переключения задаётся прямо (switchDist), а не через высоту:
+        /// у башни в 36 м высота на экране «большая» и с 60 м, хотя окна уже давно мельче пикселя. Для этого размер группы LOD
+        /// фиксирован (14 м), и порог считается от него: относительная высота = размер / (2 · d · tg(fov/2)), fov камеры около 40°.
+        /// </summary>
+        static GameObject WithLod(GameObject near, GameObject far, Vector3 pos, Quaternion rot, float switchDist)
         {
             var go = new GameObject(near.name);
             go.transform.SetParent(buildings, false);
@@ -195,8 +267,8 @@ namespace BlackRussia
             var a = Object.Instantiate(near, go.transform); a.transform.localPosition = Vector3.zero; a.transform.localRotation = Quaternion.identity;
             var b = Object.Instantiate(far, go.transform); b.transform.localPosition = Vector3.zero; b.transform.localRotation = Quaternion.identity;
             var lg = go.AddComponent<LODGroup>();
-            // Относительная высота на экране: height / (2 · d · tan(fov/2)); для d = 45 м и fov 40° это около height / 33.
-            float t0 = Mathf.Clamp(height / 33f, 0.12f, 0.8f);
+            const float size = 14f;
+            float t0 = Mathf.Clamp(size / (2f * Mathf.Tan(20f * Mathf.Deg2Rad) * switchDist), 0.05f, 0.95f);
             lg.SetLODs(new[]
             {
                 new LOD(t0, a.GetComponentsInChildren<Renderer>()),
@@ -204,6 +276,7 @@ namespace BlackRussia
             });
             lg.fadeMode = LODFadeMode.None;
             lg.RecalculateBounds();
+            lg.size = size;
             return go;
         }
 
@@ -231,7 +304,7 @@ namespace BlackRussia
             // Опорная точка здания посередине его передней грани, тело уходит в -Z.
             var rot = Quaternion.Euler(0f, yaw, 0f);
             var pos = lot - rot * new Vector3(centre.x, 0f, centre.z);
-            var go = WithLod(tpl, low, pos, rot, size.y);
+            var go = WithLod(tpl, low, pos, rot, HeroNearLod);
             go.name = name;
             var box = go.AddComponent<BoxCollider>();
             box.center = centre;
@@ -308,7 +381,8 @@ namespace BlackRussia
                 var p = new Vector3(k == 0 || k == 3 ? h : -h, 0, k < 2 ? h : -h);
                 acc.Add("Sidewalk_Corner_Round_3m", c + p + new Vector3(0, Curb, 0), k * 90f + CornerYaw);
             }
-            var go = acc.Finish("Sidewalk");
+            var go = acc.Finish("Sidewalk", BatchStatics);
+            SetLayer(go, DetailLayer);
             go.transform.SetParent(root, false);
         }
 
@@ -320,11 +394,11 @@ namespace BlackRussia
         {
             var acc = new Facades.Acc();
             float y = Curb;     // модули разметки лежат на 0,1 м выше «своей» дороги, а та на 0,2 м ниже нуля
-            float len = Blocks * Cell * 0.5f;
+            float len = Half;
             for (int k = 0; k < Blocks - 1; k++)
             {
                 float r = (k - half + 0.5f) * Cell;
-                for (int n = -3; n <= 2; n++)
+                for (int n = -Blocks / 2; n < Blocks / 2; n++)
                 {
                     foreach (float d in new[] { 14f, 20f, 26f })
                     {
@@ -348,7 +422,8 @@ namespace BlackRussia
                     acc.Add("Decal_Crosswalk_Wide", new Vector3(cr.x, y, cr.z + s * 8.5f), 90f);
                 }
             }
-            var go = acc.Finish("Markings");
+            var go = acc.Finish("Markings", BatchStatics);
+            SetLayer(go, DetailLayer);
             go.transform.SetParent(root, false);
         }
 
@@ -380,6 +455,8 @@ namespace BlackRussia
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = m;
             go.isStatic = true;
+            // Покрытия кварталов дальше DetailRange не рисуем; большая плита асфальта остаётся на общем слое.
+            if (name == "Pave" || name == "Grass") go.layer = DetailLayer;
         }
     }
 }

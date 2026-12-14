@@ -46,22 +46,22 @@ namespace BlackRussia
             foreach (var id in PlayerPrefs.GetString(DoneKey, "").Split(',')) if (id.Length > 0) done.Add(id);
 
             var misha = new Vector3(8.6f, 0.3f, 8.6f);
-            var alisa = new Vector3(-91.3f, 0.3f, 49.3f);
+            var alisa = new Vector3(-175.3f, 0.3f, 49.3f);
             var serega = new Vector3(49.3f, 0.3f, -91.3f);
 
             quests.Add(new Quest
             {
                 Id = "parcel", Title = "Посылка для Алисы", Giver = "Дядя Миша",
-                Offer = "Здорово, курьер! Отнеси этот свёрток Алисе — она ждёт на западной окраине города.",
+                Offer = "Здорово, курьер! Отнеси этот свёрток Алисе — она ждёт на самой западной окраине города, в районе Дач.",
                 Thanks = "Алиса звонила — всё получила. Ты настоящий профи!",
                 Points = new[] { alisa }, Radius = 3.5f, Reward = 600,
             });
             quests.Add(new Quest
             {
                 Id = "rush", Title = "Срочный заказ", Giver = "Алиса",
-                Offer = "Срочный заказ! Нужно довезти коробку на юго-восточный перекрёсток, пока клиент не передумал.",
+                Offer = "Срочный заказ! Нужно довезти коробку на юго-восточный край города, в Промзону, пока клиент не передумал.",
                 Thanks = "Клиент доволен, а значит и я. Спасибо!",
-                Points = new[] { new Vector3(84f, 0f, -84f) }, Radius = 9f, Reward = 1200, TimeLimit = 80f, NeedsCar = true,
+                Points = new[] { new Vector3(168f, 0f, -168f) }, Radius = 9f, Reward = 1800, TimeLimit = 90f, NeedsCar = true,
             });
             quests.Add(new Quest
             {

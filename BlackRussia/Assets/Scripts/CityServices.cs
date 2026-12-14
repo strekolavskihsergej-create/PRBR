@@ -16,12 +16,26 @@ namespace BlackRussia
             Place.Create("Центр занятости", "Войти", "Р", new Vector3(-8f, 0.3f, 8f), 135f, Palette.PanelBlue,
                 () => JobSystem.Instance?.ShowJobMenu());
 
-            Vector3[] atms = { new Vector3(-8f, 0.3f, -8f), new Vector3(34f, 0.3f, 34f), new Vector3(-34f, 0.3f, -34f), new Vector3(34f, 0.3f, -34f) };
+            // Центральные точки старого города плюс по паре банкоматов и магазинов в каждой «четверти» нового.
+            Vector3[] atms =
+            {
+                new Vector3(-8f, 0.3f, -8f), new Vector3(34f, 0.3f, 34f), new Vector3(-34f, 0.3f, -34f), new Vector3(34f, 0.3f, -34f),
+                Corner(126f, 42f, -1, -1), Corner(-126f, -42f, 1, 1), Corner(-126f, 126f, 1, -1), Corner(126f, -126f, -1, 1),
+                Corner(-42f, -126f, 1, 1), Corner(42f, 126f, 1, -1), Corner(-168f, -42f, 1, 1), Corner(168f, 42f, -1, -1),
+            };
             foreach (var p in atms) Place.Create("Банкомат", "Банкомат", "Б", p, 0f, Palette.CarGreen, OpenAtm);
 
-            Vector3[] shops = { new Vector3(-34f, 0.3f, 34f), new Vector3(34f, 0.3f, 8f), new Vector3(-50f, 0.3f, -8f), new Vector3(8f, 0.3f, 34f), new Vector3(8f, 0.3f, -34f) };
+            Vector3[] shops =
+            {
+                new Vector3(-34f, 0.3f, 34f), new Vector3(34f, 0.3f, 8f), new Vector3(-50f, 0.3f, -8f), new Vector3(8f, 0.3f, 34f), new Vector3(8f, 0.3f, -34f),
+                Corner(-126f, 42f, 1, -1), Corner(126f, -42f, -1, 1), Corner(42f, -126f, -1, 1), Corner(-42f, 126f, -1, -1),
+                Corner(-126f, -126f, 1, 1), Corner(126f, 126f, -1, -1), Corner(0f, -168f, 1, 1), Corner(0f, 168f, -1, -1),
+            };
             foreach (var p in shops) Place.Create("Магазин", "Купить", "М", p, 0f, Palette.Brick, OpenShop);
         }
+
+        /// <summary>Угол тротуара у перекрёстка (cx, cz): sx, sz = ±1 выбирают одну из четырёх сторон.</summary>
+        static Vector3 Corner(float cx, float cz, int sx, int sz) => new Vector3(cx + sx * 8f, 0.3f, cz + sz * 8f);
 
         static string Rub(long v) => "₽" + v.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"));
 

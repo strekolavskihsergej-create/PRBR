@@ -12,8 +12,10 @@ namespace BlackRussia
         {
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             SetupLight();
             CityBuilder.Build(1337);
+            long cityMs = clock.ElapsedMilliseconds;
             TrafficSpawner.Spawn(7);
             SetupLook();
 
@@ -24,7 +26,7 @@ namespace BlackRussia
 
             var ui = TouchUi.Create();
             player.Ui = ui;
-            Pedestrian.Spawn(11, 36, player.transform);
+            Pedestrian.Spawn(11, 48, player.transform);
             var wanted = new GameObject("Wanted").AddComponent<WantedSystem>();
             wanted.Init(player, ui);
             var quests = new GameObject("Quests").AddComponent<QuestSystem>();
@@ -42,6 +44,7 @@ namespace BlackRussia
             gangs.Init(player, ui);
             CityMap.Create(ui, player.transform);
             new GameObject("Save").AddComponent<SaveSystem>().Init(ui);
+            Debug.Log($"[Старт] город {cityMs} мс, весь мир {clock.ElapsedMilliseconds} мс, блоков {CityBuilder.Blocks}×{CityBuilder.Blocks}");
         }
 
         static void SetupLight()
@@ -85,15 +88,17 @@ namespace BlackRussia
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(0.72f, 0.78f, 0.86f);
-            RenderSettings.fogStartDistance = 90f;
-            RenderSettings.fogEndDistance = 270f;
+            RenderSettings.fogStartDistance = 70f;
+            RenderSettings.fogEndDistance = 215f;
         }
 
         static void SetupPostProcessing(Camera cam)
         {
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.backgroundColor = Palette.SkyHorizon;
-            cam.farClipPlane = 300f;
+            // Город 420 м: дальше 230 м всё равно скрыто дымкой, а считать это на телефоне дорого.
+            cam.farClipPlane = 230f;
+            CityBuilder.ApplyCullDistances(cam);
             var data = cam.GetUniversalAdditionalCameraData();
             data.renderPostProcessing = true;
 

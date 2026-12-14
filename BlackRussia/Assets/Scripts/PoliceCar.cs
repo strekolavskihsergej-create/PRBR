@@ -4,7 +4,7 @@ using UnityEngine;
 namespace BlackRussia
 {
     /// <summary>
-    /// Police AI on top of an arcade car. It drives the road grid node to node (crossings are 42 m apart on a 5×5 lattice):
+    /// Police AI on top of an arcade car. It drives the road grid node to node (crossings are 42 m apart on a 9×9 lattice):
     /// patrolling at random while the hero is clean, steering for the crossing nearest the hero when wanted,
     /// and going straight at them once there is a clear line of sight.
     /// </summary>
@@ -13,10 +13,13 @@ namespace BlackRussia
     {
         public static readonly List<PoliceCar> All = new List<PoliceCar>();
 
-        const int Nodes = 5;
+        const int Nodes = CityBuilder.Nodes;
         VehicleController car;
-        int nx, nz, dx, dz;
-        float stuck, reverseUntil;
+        Rigidbody body;
+        int nx, nz, dx, dz;      // следующий перекрёсток и пункт назначения
+        int px, pz;              // перекрёсток, с которого мы едем: вместе со следующим он задаёт ось дороги
+        float stuck, reverseUntil, lastStuckAt;
+        int stuckEvents;
         Renderer lightA, lightB;
         Material blueOn, blueOff, redOn, redOff;
 
@@ -28,6 +31,7 @@ namespace BlackRussia
         void Awake()
         {
             car = GetComponent<VehicleController>();
+            body = GetComponent<Rigidbody>();
             car.UseAi = true;
             car.Enterable = false;
             BuildExtras();
@@ -86,6 +90,7 @@ namespace BlackRussia
         /// <summary>Move our target one crossing closer to the destination (the hero's crossing when chasing, a random one on patrol).</summary>
         void PickNext()
         {
+            px = nx; pz = nz;
             var wanted = WantedSystem.Instance;
             if (wanted != null && wanted.Stars > 0)
             {
@@ -100,6 +105,34 @@ namespace BlackRussia
             if (sx == 0 && sz == 0) return;
             bool moveX = sx != 0 && (sz == 0 || Mathf.Abs(dx - nx) >= Mathf.Abs(dz - nz));
             if (moveX) nx += sx; else nz += sz;
+        }
+
+        /// <summary>
+        /// Куда ехать по дороге: точка на оси отрезка (прежний перекрёсток → следующий) чуть впереди машины.
+        /// Так патруль держится дороги, а не срезает углы по тротуарам, парковым кварталам и деревьям.
+        /// </summary>
+        Vector3 RoadTarget(Vector3 pos, out Vector3 along)
+        {
+            var a = Node(px, pz); var b = Node(nx, nz);
+            var ab = b - a; float len = ab.magnitude;
+            if (len < 0.1f) { along = transform.forward; return b; }
+            along = ab / len;
+            float t = Mathf.Clamp(Vector3.Dot(pos - a, along), 0f, len);
+            return a + along * Mathf.Min(t + 14f, len);
+        }
+
+        void PutOnRoad()
+        {
+            RoadTarget(transform.position, out var along);
+            var a = Node(px, pz);
+            float t = Mathf.Max(0f, Vector3.Dot(transform.position - a, along));
+            var p = a + along * t; p.y = 0.45f;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.position = p;
+            body.rotation = Quaternion.LookRotation(along, Vector3.up);
+            transform.SetPositionAndRotation(p, body.rotation);
+            stuckEvents = 0;
         }
 
         static bool ClearView(Vector3 a, Vector3 b)
@@ -124,7 +157,7 @@ namespace BlackRussia
             else
             {
                 if (Flat(pos, Node(nx, nz)) < 8f) PickNext();
-                target = Node(nx, nz);
+                target = RoadTarget(pos, out _);
             }
 
             var to = target - pos; to.y = 0f;
@@ -145,7 +178,14 @@ namespace BlackRussia
             {
                 // Wedged against a wall or a parked car: back out for a moment.
                 if (throttle > 0.5f && Mathf.Abs(fwd) < 1f) stuck += Time.deltaTime; else stuck = 0f;
-                if (stuck > 1.5f) { reverseUntil = Time.time + 1.2f; stuck = 0f; }
+                if (stuck > 1.5f)
+                {
+                    reverseUntil = Time.time + 1.2f; stuck = 0f;
+                    if (Time.time - lastStuckAt > 12f) stuckEvents = 0;
+                    lastStuckAt = Time.time;
+                    // Дал задний ход, но снова упёрся (дерево, фонарь, угол дома): ставим машину обратно на ось дороги, пока герой не смотрит.
+                    if (++stuckEvents >= 2 && Flat(pos, pp) > 30f) { PutOnRoad(); return; }
+                }
                 car.AiInput = new Vector2(steer, throttle);
             }
             Flash(chase);

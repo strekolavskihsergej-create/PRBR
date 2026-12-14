@@ -98,9 +98,11 @@ namespace BlackRussia
                     var hairPrefab = Resources.Load<GameObject>("People/Hair/" + part);
                     if (hairPrefab == null) continue;
                     var hg = Object.Instantiate(hairPrefab, body.transform);
+                    // Часть причёсок (пучки, женская стрижка) экспортирована в сантиметрах: у корня масштаб 0,01 и поворот на 90°.
+                    // Их собственный масштаб и поворот надо сохранить, иначе голова получит 30-метровую шапку.
                     hg.transform.localPosition = Vector3.zero;
-                    hg.transform.localRotation = Quaternion.identity;
-                    hg.transform.localScale = Vector3.one;
+                    hg.transform.localRotation = hairPrefab.transform.localRotation;
+                    hg.transform.localScale = hairPrefab.transform.localScale;
                     hg.transform.SetParent(head, true);
                     // Короткая стрижка лежит вплотную к черепу и «тонет» в нём (z-конфликт): чуть увеличиваем её вокруг головы.
                     if (part.Contains("Buzzed") || part.Contains("Beard"))
