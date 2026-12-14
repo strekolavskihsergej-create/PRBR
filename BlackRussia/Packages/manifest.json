@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "com.cysharp.unitask": "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.11",
     "com.unity.ai.navigation": "2.0.15",
     "com.unity.cinemachine": "3.1.8",
     "com.unity.collab-proxy": "2.13.6",
