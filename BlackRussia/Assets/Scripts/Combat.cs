@@ -59,6 +59,7 @@ namespace BlackRussia
             // In the right hand: hanging, the barrel points forward; raised, the arms hold it out (see Update).
             gun = new GameObject("Pistol").transform;
             gun.SetParent(player.RightHand, false);
+            player.Body.RightHandBusy = true;   // правая кисть держит пистолет: пальцы не разжимаем
             gun.localPosition = RestPos;
             gun.localRotation = RestRot;
             var steel = new Color(0.10f, 0.10f, 0.11f);

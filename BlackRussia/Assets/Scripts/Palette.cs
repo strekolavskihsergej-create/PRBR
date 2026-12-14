@@ -41,9 +41,10 @@ namespace BlackRussia
         public static readonly Color RimMetal = Hex("#9AA1AB");
         public static readonly Color PlateWhite = Hex("#E9EBEE");
         // Pedestrian wardrobe: kept apart from the hero's amber jacket so the player stays easy to spot.
-        public static readonly Color[] NpcCloth = { Hex("#C95A49"), Hex("#4F86C6"), Hex("#6FA37B"), Hex("#8E6BB0"), Hex("#D9C46B"), Hex("#4C5A78"), Hex("#D88A5C") };
-        public static readonly Color[] NpcPants = { Hex("#2B2F3A"), Hex("#3F4E6B"), Hex("#5A4A3A"), Hex("#6B7280") };
-        public static readonly Color[] NpcHair = { Hex("#2B2F3A"), Hex("#5A3E2B"), Hex("#C7A15A"), Hex("#8A8F98") };
+        public static readonly Color[] NpcCloth = { Hex("#C95A49"), Hex("#4F86C6"), Hex("#6FA37B"), Hex("#8E6BB0"), Hex("#D9C46B"), Hex("#4C5A78"), Hex("#5C6B8C"),
+            Hex("#E6E3DA"), Hex("#2A2B30"), Hex("#6B7048"), Hex("#7A2E3A"), Hex("#3F8A8C"), Hex("#9AA0A6"), Hex("#2E3F66"), Hex("#B8B2A2") };
+        public static readonly Color[] NpcPants = { Hex("#2B2F3A"), Hex("#3F4E6B"), Hex("#5A4A3A"), Hex("#6B7280"), Hex("#3B5B8C"), Hex("#25324A"), Hex("#8A7A58"), Hex("#1E1F24") };
+        public static readonly Color[] NpcHair = { Hex("#2B2F3A"), Hex("#5A3E2B"), Hex("#C7A15A"), Hex("#8A8F98"), Hex("#1F1B19"), Hex("#3E2A1F"), Hex("#7A4A2A"), Hex("#A0522D") };
         // Gangs: Grove, Ballas, Vagos; neutral districts are grey. Used by the map, flags and gang members.
         public static readonly Color[] GangColor = { Hex("#4FA36B"), Hex("#9B59C9"), Hex("#E7B83A") };
         public static readonly Color GangNeutral = Hex("#8A8F98");

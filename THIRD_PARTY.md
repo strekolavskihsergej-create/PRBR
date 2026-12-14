@@ -8,7 +8,7 @@
 | Universal Base Characters [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/` | Тела мужчины и женщины, причёски, брови, глаза (текстуры уменьшены) |
 | Universal Animation Library [Standard] | Quaternius | CC0 1.0 | `BlackRussia/Assets/Resources/People/UAL.fbx` | Анимации: ожидание, ходьба, бег, спринт, стойка и выстрел с пистолетом |
 
-Деревья, фонари, урны и гидранты, текстура листвы, шейдер людей (`Assets/Shaders/Person.shader`) и маски одежды написаны или сгенерированы нами. Маски (`Male_mask.png`, `Female_mask.png`) получены из UV-развёртки тела Quaternius, поэтому наследуют его CC0.
+Деревья, фонари, урны и гидранты, текстура листвы, шейдер людей (`Assets/Shaders/Person.shader`) написаны или сгенерированы нами. Сетки `Male_Body.asset` и `Female_Body.asset` — производные от тел Universal Base Characters (Quaternius, CC0): их утончает и сглаживает редакторский скрипт `PeopleTailor`, поэтому они тоже CC0. Одежду шейдер рисует по линиям кроя, а не по текстурам, отдельных файлов масок нет.
 
 ## Идеи из чужих репозиториев (код не копировался)
 

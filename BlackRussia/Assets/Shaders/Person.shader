@@ -5,13 +5,20 @@ Shader "BlackRussia/Person"
     Properties
     {
         _BaseMap ("Кожа", 2D) = "white" {}
-        _MaskMap ("Маска одежды (R майка, G штаны, B обувь, A рукав)", 2D) = "black" {}
         [Normal] _BumpMap ("Нормали", 2D) = "bump" {}
         _SkinTint ("Оттенок кожи", Color) = (1,1,1,1)
         _ShirtColor ("Майка", Color) = (0.5,0.5,0.5,1)
         _PantsColor ("Штаны", Color) = (0.2,0.2,0.25,1)
         _ShoeColor ("Обувь", Color) = (0.12,0.1,0.09,1)
         _LongSleeve ("Длинный рукав", Range(0,1)) = 0
+        _Cuts ("Крой: подол, ворот, обувь, короткий рукав", Vector) = (0.965, 1.516, 0.102, 0.37)
+        _LongCut ("Конец длинного рукава", Float) = 0.66
+        _Pattern ("Узор: 0 гладкая, 1 полоска, 2 куртка на молнии", Range(0,3)) = 0
+        _PatternColor ("Цвет узора", Color) = (1,1,1,1)
+        _ShirtLoose ("Свободная майка, м", Range(0,0.05)) = 0.022
+        _PantsLoose ("Свободные штаны, м", Range(0,0.05)) = 0.015
+        _ShirtFlare ("Подол майки шире, м", Range(0,0.06)) = 0.03
+        _PantsFlare ("Штанины шире к низу, м", Range(0,0.05)) = 0.016
         _BumpScale ("Рельеф кожи", Range(0,1.5)) = 0.8
         _SkinSmooth ("Гладкость кожи", Range(0,1)) = 0.3
         _ClothSmooth ("Гладкость ткани", Range(0,1)) = 0.12
@@ -31,6 +38,14 @@ Shader "BlackRussia/Person"
             half4 _PantsColor;
             half4 _ShoeColor;
             half _LongSleeve;
+            float4 _Cuts;
+            float _LongCut;
+            half _Pattern;
+            half4 _PatternColor;
+            half _ShirtLoose;
+            half _PantsLoose;
+            half _ShirtFlare;
+            half _PantsFlare;
             half _BumpScale;
             half _SkinSmooth;
             half _ClothSmooth;
@@ -56,7 +71,6 @@ Shader "BlackRussia/Person"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
-            TEXTURE2D(_MaskMap); SAMPLER(sampler_MaskMap);
             TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
 
             struct Attributes
@@ -65,6 +79,8 @@ Shader "BlackRussia/Person"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float2 uv : TEXCOORD0;
+                half4 color : COLOR;
+                float3 bindPos : TEXCOORD1;   // положение в позе Т: по нему считается крой
             };
 
             struct Varyings
@@ -75,12 +91,22 @@ Shader "BlackRussia/Person"
                 half3 normalWS : TEXCOORD2;
                 half4 tangentWS : TEXCOORD3;
                 half fogFactor : TEXCOORD4;
+                float3 posOS : TEXCOORD5;
+                float3 bindPos : TEXCOORD6;
             };
 
             Varyings vert(Attributes i)
             {
                 Varyings o;
-                VertexPositionInputs p = GetVertexPositionInputs(i.positionOS.xyz);
+                // Свободная одежда: майка и штаны чуть «надуваются» вдоль нормали сглаженной сетки.
+                // Вес «надувания» хранится в цвете вершины сетки (R майка, G штаны, B расширение к подолу, A предплечья): одинаков на швах UV.
+                half4 mv = i.color;
+                float infl = (mv.r + mv.a * _LongSleeve) * (_ShirtLoose + _ShirtFlare * mv.b)
+                    + mv.g * (_PantsLoose + _PantsFlare * mv.b);
+                float3 posOS = i.positionOS.xyz + i.normalOS * infl;
+                o.posOS = posOS;
+                o.bindPos = i.bindPos;
+                VertexPositionInputs p = GetVertexPositionInputs(posOS);
                 VertexNormalInputs n = GetVertexNormalInputs(i.normalOS, i.tangentOS);
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
@@ -97,21 +123,43 @@ Shader "BlackRussia/Person"
                 return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
             }
 
+            // Край ткани: d — расстояние до линии кроя в метрах; ширина сглаживания в один пиксель даёт ровную линию.
+            half Edge(float d)
+            {
+                float w = fwidth(d) * 0.8 + 0.0003;
+                return smoothstep(-w, w, d);
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 half4 skin = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
-                half4 m = SAMPLE_TEXTURE2D(_MaskMap, sampler_MaskMap, i.uv);
-                half shirt = saturate(m.r + m.a * _LongSleeve);
-                half pants = m.g;
-                half shoe = m.b;
+                // Крой по положению точки в позе Т: майка ниже воротника и выше подола до конца рукава, штаны — между подолом и обувью.
+                float3 b = i.bindPos;
+                float ax = abs(b.x);
+                float collar = _Cuts.y + 0.6 * max(0.0, ax - 0.07);
+                float sleeveEnd = lerp(_Cuts.w, _LongCut, _LongSleeve);
+                float dShirt = min(b.y - _Cuts.x, min(collar - b.y, sleeveEnd - ax));
+                float dPants = min(_Cuts.x - b.y, b.y - _Cuts.z);
+                float dShoe = _Cuts.z - b.y;
+                half shirt = Edge(dShirt);
+                half pants = Edge(dPants);
+                half shoe = Edge(dShoe);
                 half cloth = saturate(shirt + pants + shoe);
-
+                // Шов по краю ткани: тёмная полоска шириной около 5 мм у ворота, рукавов, подола и штанин.
+                half seam = 1.0 - smoothstep(0.0, 0.005, min(abs(dShirt), min(abs(dPants), abs(dShoe))));
                 // Ткань: сетка плетения даёт ±6 % яркости.
                 half weave = 0.94 + 0.06 * Hash(floor(i.uv * 520.0));
                 half3 albedo = skin.rgb * _SkinTint.rgb;
-                albedo = lerp(albedo, _ShirtColor.rgb * weave, shirt);
+                half3 top = _ShirtColor.rgb * weave;
+                // Узоры на майке: полоска (по высоте тела) и куртка с молнией по центру груди.
+                if (_Pattern > 0.5 && _Pattern < 1.5)
+                    top = lerp(top, _PatternColor.rgb * weave, step(0.5, frac(i.posOS.y * 8.0)));
+                if (_Pattern > 1.5)
+                    top = lerp(top, _PatternColor.rgb * weave, saturate(1.0 - abs(i.posOS.x) * 90.0) * step(0.0, i.posOS.z));
+                albedo = lerp(albedo, top, shirt);
                 albedo = lerp(albedo, _PantsColor.rgb * weave, pants);
                 albedo = lerp(albedo, _ShoeColor.rgb, shoe);
+                albedo *= 1.0 - 0.16 * seam * cloth;
 
                 half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
                 nTS = lerp(nTS, half3(0, 0, 1), cloth * 0.9);

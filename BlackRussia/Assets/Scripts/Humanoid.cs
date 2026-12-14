@@ -26,6 +26,10 @@ namespace BlackRussia
         AnimationLayerMixerPlayable layers;
         AnimationClipPlayable idle, walk, jog, sprint, aimClip, shootClip;
         Transform rightHand;
+        Transform pelvis;
+        Transform[] armUp = new Transform[2], armLow = new Transform[2], armEnd = new Transform[2], legUp = new Transform[2], legLow = new Transform[2];
+        Transform[] fingersL, fingersR;
+        Quaternion[] fingerBindL, fingerBindR;
         Renderer bodyRenderer;
         float aimTarget, aimAmount, shootUntil;
         readonly float[] w = new float[4];
@@ -34,6 +38,8 @@ namespace BlackRussia
         /// <summary>0 with the arms at the sides, 1 with the pistol up.</summary>
         public float AimAmount => aimAmount;
         public Transform RightHand => rightHand;
+        /// <summary>Правая кисть занята (пистолет): пальцы остаются сжатыми.</summary>
+        public bool RightHandBusy;
 
         public static Humanoid Build(Transform parent, Color jacket, Color pants, Color hair, Color skin, string model = null)
         {
@@ -63,13 +69,22 @@ namespace BlackRussia
             h.anim.cullingMode = AnimatorCullingMode.CullCompletely;
 
             bool longSleeve = (seed % 2) == 0 || jacket.grayscale < 0.2f;
-            var bodyMat = People.Body(female, skin, jacket, pants, longSleeve);
+            // Одним «стилем» считаем сочетание облика и цветов: одинаково одетых людей в толпе мало.
+            int style = (seed * 31 + Mathf.RoundToInt(jacket.r * 255f) * 7 + Mathf.RoundToInt(jacket.g * 255f) * 13 + Mathf.RoundToInt(pants.b * 255f) * 17 + Mathf.RoundToInt(hair.g * 255f) * 3) & 0x7fffffff;
+            if (skin == Palette.Skin) skin = Palette.NpcSkin[(seed >> 3) % 3];   // вызывающие часто передают одну светлую кожу
+            var bodyMat = People.Body(female, skin, jacket, pants, longSleeve, style);
             var hairMat = People.Hair(female, hair);
+            var tailored = Resources.Load<Mesh>("People/" + (female ? "Female" : "Male") + "_Body");
             foreach (var smr in body.GetComponentsInChildren<SkinnedMeshRenderer>())
             {
                 smr.updateWhenOffscreen = false;
                 smr.quality = SkinQuality.Bone2;
-                if (smr.name.StartsWith("Super")) { smr.sharedMaterial = bodyMat; h.bodyRenderer = smr; }
+                if (smr.name.StartsWith("Super"))
+                {
+                    // Сетка для обычных людей (тоньше конечности, гладкий торс), а не супергеройская из пакета.
+                    if (tailored != null) smr.sharedMesh = tailored;
+                    smr.sharedMaterial = bodyMat; h.bodyRenderer = smr;
+                }
                 else if (smr.name.StartsWith("Eyebrow")) smr.sharedMaterial = hairMat;
                 else if (smr.name.StartsWith("Eye")) smr.sharedMaterial = People.Eyes();
             }
@@ -77,21 +92,58 @@ namespace BlackRussia
             // Волосы: статичная модель в системе координат героя; пока тело в исходной позе, цепляем её к кости головы.
             var head = People.Bone(body.transform, "Head");
             var styles = female ? People.FemaleHair : People.MaleHair;
-            var hairPrefab = Resources.Load<GameObject>("People/Hair/" + styles[seed % styles.Length]);
-            if (hairPrefab != null && head != null)
-            {
-                var hg = Object.Instantiate(hairPrefab, body.transform);
-                hg.transform.localPosition = Vector3.zero;
-                hg.transform.localRotation = Quaternion.identity;
-                hg.transform.localScale = Vector3.one;
-                hg.transform.SetParent(head, true);
-                foreach (var r in hg.GetComponentsInChildren<Renderer>()) r.sharedMaterial = hairMat;
-            }
+            if (head != null)
+                foreach (var part in styles[(style >> 6) % styles.Length].Split('+'))
+                {
+                    var hairPrefab = Resources.Load<GameObject>("People/Hair/" + part);
+                    if (hairPrefab == null) continue;
+                    var hg = Object.Instantiate(hairPrefab, body.transform);
+                    hg.transform.localPosition = Vector3.zero;
+                    hg.transform.localRotation = Quaternion.identity;
+                    hg.transform.localScale = Vector3.one;
+                    hg.transform.SetParent(head, true);
+                    // Короткая стрижка лежит вплотную к черепу и «тонет» в нём (z-конфликт): чуть увеличиваем её вокруг головы.
+                    if (part.Contains("Buzzed") || part.Contains("Beard"))
+                    {
+                        hg.transform.localPosition *= 1.035f;
+                        hg.transform.localScale *= 1.035f;
+                    }
+                    foreach (var r in hg.GetComponentsInChildren<Renderer>()) r.sharedMaterial = hairMat;
+                }
             h.rightHand = People.Bone(body.transform, "hand_r");
+            h.pelvis = People.Bone(body.transform, "pelvis");
+            CacheFingers(body.transform, "_l", out h.fingersL, out h.fingerBindL);
+            CacheFingers(body.transform, "_r", out h.fingersR, out h.fingerBindR);
+            for (int side = 0; side < 2; side++)
+            {
+                string sx = side == 0 ? "_l" : "_r";
+                h.armUp[side] = People.Bone(body.transform, "upperarm" + sx);
+                h.armLow[side] = People.Bone(body.transform, "lowerarm" + sx);
+                h.armEnd[side] = People.Bone(body.transform, "hand" + sx);
+                h.legUp[side] = People.Bone(body.transform, "thigh" + sx);
+                h.legLow[side] = People.Bone(body.transform, "calf" + sx);
+            }
             h.BuildGraph(body.transform);
             var host = h.Root.gameObject.AddComponent<HumanoidHost>();
             host.Owner = h;
             return h;
+        }
+
+        /// <summary>Кости пальцев и их позы покоя (в позе Т пальцы прямые): к ним руки возвращаются из кулака.</summary>
+        static void CacheFingers(Transform bodyRoot, string side, out Transform[] bones, out Quaternion[] bind)
+        {
+            var list = new System.Collections.Generic.List<Transform>();
+            foreach (var t in bodyRoot.GetComponentsInChildren<Transform>(true))
+                if (t.name.EndsWith(side) && (t.name.StartsWith("index_0") || t.name.StartsWith("middle_0") || t.name.StartsWith("ring_0")
+                    || t.name.StartsWith("pinky_0") || t.name.StartsWith("thumb_0")) && !t.name.Contains("leaf")) list.Add(t);
+            bones = list.ToArray();
+            bind = new Quaternion[bones.Length];
+            for (int i = 0; i < bones.Length; i++) bind[i] = bones[i].localRotation;
+        }
+
+        static void OpenHand(Transform[] bones, Quaternion[] bind, float amount)
+        {
+            for (int i = 0; i < bones.Length; i++) bones[i].localRotation = Quaternion.Slerp(bones[i].localRotation, bind[i], amount);
         }
 
         void BuildGraph(Transform bodyRoot)
@@ -191,6 +243,40 @@ namespace BlackRussia
             if (aimClip.IsValid()) layers.SetInputWeight(1, aimAmount);
             if (shootClip.IsValid()) layers.SetInputWeight(2, Time.time < shootUntil ? 1f : 0f);
             graph.Evaluate(dt);
+            // В покое клип Idle_Loop — боевая стойка: руки с кулаками, ноги широко. Для прохожего опускаем руки и сводим ноги.
+            Relax(w[0] * (1f - aimAmount));
+            // Кисти: клипы сжимают кулаки, живой человек держит пальцы расслабленно (наполовину разогнутыми).
+            float open = 0.55f * (1f - aimAmount);
+            if (fingersL != null) OpenHand(fingersL, fingerBindL, open);
+            if (fingersR != null && !RightHandBusy) OpenHand(fingersR, fingerBindR, open);
+        }
+
+        /// <summary>Поворачивает руки и бёдра к вертикали в мировых осях, поэтому оси костей знать не нужно. k — вес покоя 0..1.</summary>
+        void Relax(float k)
+        {
+            if (k < 0.02f || pelvis == null) return;
+            var down = -Root.up;
+            var fwd = Root.forward;
+            for (int side = 0; side < 2; side++)
+            {
+                var up = armUp[side]; var low = armLow[side]; var end = armEnd[side];
+                if (up != null && low != null && end != null)
+                {
+                    var outward = Vector3.ProjectOnPlane(up.position - pelvis.position, Root.up).normalized;
+                    Aim(up, low.position - up.position, (down + outward * 0.10f).normalized, 0.70f * k);
+                    Aim(low, end.position - low.position, (down + fwd * 0.12f).normalized, 0.65f * k);
+                }
+                var th = legUp[side]; var ca = legLow[side];
+                if (th != null && ca != null)
+                    Aim(th, ca.position - th.position, down, 0.55f * k);
+            }
+        }
+
+        static void Aim(Transform bone, Vector3 current, Vector3 target, float amount)
+        {
+            if (current.sqrMagnitude < 1e-8f) return;
+            var to = Vector3.Slerp(current.normalized, target, amount);
+            bone.rotation = Quaternion.FromToRotation(current, to) * bone.rotation;
         }
     }
 

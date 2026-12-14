@@ -14,10 +14,23 @@ namespace BlackRussia
         static AvatarMask upper;
         static Material personTemplate;
 
+        /// <summary>
+        /// Линии кроя в позе Т (метры от пола и от оси тела): подол майки, ворот, верх обуви, конец короткого и длинного рукава.
+        /// Шейдер Person считает по ним, где ткань, а где кожа; сетки тел «Tailor» берут те же числа.
+        /// </summary>
+        public struct BodyCuts
+        {
+            public float Hem, Neck, Shoe, ShortSleeve, LongSleeve;
+        }
+
+        public static BodyCuts Cuts(bool female) => female
+            ? new BodyCuts { Hem = 0.935f, Neck = 1.48f, Shoe = 0.088f, ShortSleeve = 0.30f, LongSleeve = 0.60f }
+            : new BodyCuts { Hem = 0.965f, Neck = 1.516f, Shoe = 0.102f, ShortSleeve = 0.37f, LongSleeve = 0.66f };
+
         public static GameObject Prefab(bool female) => Resources.Load<GameObject>("People/UBC_" + (female ? "Female" : "Male"));
 
-        public static readonly string[] MaleHair = { "Hair_Buzzed", "Hair_SimpleParted", "Hair_Buzzed", "Hair_SimpleParted", "Hair_Beard" };
-        public static readonly string[] FemaleHair = { "Hair_Buns", "Hair_Long", "Hair_BuzzedFemale", "Hair_Long" };
+        public static readonly string[] MaleHair = { "Hair_Buzzed", "Hair_SimpleParted", "Hair_SimpleParted+Hair_Beard", "Hair_Buzzed+Hair_Beard", "Hair_SimpleParted" };
+        public static readonly string[] FemaleHair = { "Hair_Buns", "Hair_Long", "Hair_SimpleParted", "Hair_Long", "Hair_Buns", "Hair_Buzzed" };
 
         static Material Lit(string key, Texture2D baseMap, Texture2D normal, Color tint, float smooth, float bump)
         {
@@ -40,18 +53,20 @@ namespace BlackRussia
         }
 
         /// <summary>Материал тела: шейдер Person красит майку, штаны и обувь по маске, так что текстур на каждого человека не печётся.</summary>
-        public static Material Body(bool female, Color skinColor, Color shirt, Color pants, bool longSleeve)
+        public static Material Body(bool female, Color skinColor, Color shirt, Color pants, bool longSleeve, int style = 0)
         {
             bool dark = skinColor.grayscale < 0.62f;
             string key = "bodymat_" + (female ? "F" : "M") + dark + ColorUtility.ToHtmlStringRGB(skinColor) + ColorUtility.ToHtmlStringRGB(shirt)
-                + ColorUtility.ToHtmlStringRGB(pants) + longSleeve;
+                + ColorUtility.ToHtmlStringRGB(pants) + longSleeve + "s" + (style & 0xff);
             if (materials.TryGetValue(key, out var m) && m != null) return m;
             if (personTemplate == null) personTemplate = Resources.Load<Material>("People/Person");
             m = personTemplate != null ? new Material(personTemplate) : new Material(Shader.Find("BlackRussia/Person"));
             m.name = key;
             string kind = female ? "Female" : "Male";
             m.SetTexture("_BaseMap", Resources.Load<Texture2D>("People/Textures/" + kind + (dark ? "_dark" : "_light")));
-            m.SetTexture("_MaskMap", Resources.Load<Texture2D>("People/Textures/" + kind + "_mask"));
+            var cuts = Cuts(female);
+            m.SetVector("_Cuts", new Vector4(cuts.Hem, cuts.Neck, cuts.Shoe, cuts.ShortSleeve));
+            m.SetFloat("_LongCut", cuts.LongSleeve);
             m.SetTexture("_BumpMap", Resources.Load<Texture2D>("People/Textures/" + kind + "_n"));
             // Оттенок: одна тёмная и одна светлая текстура кожи растягиваются на все четыре тона палитры.
             var reference = dark ? new Color(0.54f, 0.35f, 0.24f) : new Color(0.91f, 0.73f, 0.56f);
@@ -60,7 +75,22 @@ namespace BlackRussia
             // Палитра игры яркая, как в мультфильме; для живой ткани чуть приглушаем.
             m.SetColor("_ShirtColor", Fabric(shirt));
             m.SetColor("_PantsColor", Fabric(pants));
-            m.SetColor("_ShoeColor", new Color(0.13f, 0.11f, 0.10f));
+            // Гардероб по номеру стиля: полоска или куртка на молнии, обувь тёмная, белая или коричневая.
+            int look = style & 7;
+            int pattern = look < 2 ? 1 : (look < 4 && longSleeve ? 2 : 0);
+            var top = Fabric(shirt);
+            m.SetFloat("_Pattern", pattern);
+            m.SetColor("_PatternColor", pattern == 1
+                ? (top.grayscale > 0.5f ? top * 0.5f : Color.Lerp(top, new Color(0.9f, 0.9f, 0.88f), 0.8f))
+                : top * 0.45f);
+            Color shoe;
+            switch ((style >> 3) & 3)
+            {
+                case 1: shoe = new Color(0.82f, 0.82f, 0.80f); break;
+                case 2: shoe = new Color(0.32f, 0.21f, 0.14f); break;
+                default: shoe = new Color(0.12f, 0.11f, 0.10f); break;
+            }
+            m.SetColor("_ShoeColor", shoe);
             m.SetFloat("_LongSleeve", longSleeve ? 1f : 0f);
             materials[key] = m;
             return m;
