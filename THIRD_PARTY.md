@@ -25,6 +25,7 @@
 | UniTask (`com.cysharp.unitask`) | Cysharp | MIT | 2.5.11, коммит `2e993ff` | async/await без лишних выделений памяти: загрузка чанков, задержки, таймеры |
 | NaughtyAttributes (`com.dbrizov.naughtyattributes`) | dbrizov | MIT | 2.1.6, коммит `b11d62b` (ветка upm) | Кнопки и удобные поля в инспекторе через атрибуты |
 | Graphy (`com.tayx.graphy`) | Tayx (Martín Pane) | MIT | 4.0.0, коммит `1068f3d` | Счётчик FPS, памяти и звука поверх игры, в том числе на телефоне |
+| In-game Debug Console (`com.yasirkula.ingamedebugconsole`) | Süleyman Yasir Kula | MIT | 1.9.1, коммит `afd8381` | Консоль с ошибками и командами внутри игры: на телефоне видно ошибки без `adb` |
 
 ## Идеи из чужих репозиториев (код не копировался)
 
