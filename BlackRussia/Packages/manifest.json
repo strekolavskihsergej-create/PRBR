@@ -2,6 +2,7 @@
   "dependencies": {
     "com.cysharp.unitask": "https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask#2.5.11",
     "com.dbrizov.naughtyattributes": "https://github.com/dbrizov/NaughtyAttributes.git#b11d62b28c5fcbe242988f9f8d451deb925cf23b",
+    "com.tayx.graphy": "https://github.com/Tayx94/graphy.git#1068f3de2bc9f1e4a905150abd59f31e6dead679",
     "com.unity.ai.navigation": "2.0.15",
     "com.unity.cinemachine": "3.1.8",
     "com.unity.collab-proxy": "2.13.6",

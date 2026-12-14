@@ -14,6 +14,13 @@
       "dependencies": {},
       "hash": "b11d62b28c5fcbe242988f9f8d451deb925cf23b"
     },
+    "com.tayx.graphy": {
+      "version": "https://github.com/Tayx94/graphy.git#1068f3de2bc9f1e4a905150abd59f31e6dead679",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "1068f3de2bc9f1e4a905150abd59f31e6dead679"
+    },
     "com.unity.ai.navigation": {
       "version": "2.0.15",
       "depth": 0,
